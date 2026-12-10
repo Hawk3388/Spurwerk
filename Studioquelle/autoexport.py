@@ -1,0 +1,90 @@
+"""Exportiert geschnittene Gesangstakes mit dem Automix aus dem Projektordner."""
+from dataclasses import replace
+from pathlib import Path
+import tempfile
+
+import numpy as np
+import soundfile as sf
+
+from mischpult import Mixer, RATE, atomic_file, export
+
+
+def load_processor():
+    import profi_mix
+    return profi_mix
+
+
+def timeline(tracks, length, channels, use_gain):
+    audio = np.zeros((length, channels), np.float32)
+    for t in tracks:
+        gain = 10 ** (t.gain / 20) if use_gain else 1
+        for clip in t.clips:
+            end = min(length, clip.end)
+            if end <= clip.offset:
+                continue
+            samples = clip.asset.samples[clip.start:clip.start + end - clip.offset]
+            if channels == 1 and samples.shape[1] == 2:
+                samples = samples.mean(axis=1, keepdims=True)
+            audio[clip.offset:end] += samples * gain
+    return audio
+
+
+def export_mix(path, tracks, mixer, cached=None, status=lambda message: None):
+    if Path(path).suffix.lower() not in (".mp3", ".wav"):
+        raise ValueError("Bitte WAV oder MP3 als Dateiendung wählen.")
+    musical = [t for t in tracks if t.role != "Melodievorlage" and t.clips]
+    solo = any(t.solo for t in musical)
+    audible = [t for t in musical if not t.mute and (not solo or t.solo)]
+    takes = [t for t in audible if t.role == "Gesang" and t.auto_mix and not t.dry]
+    if not takes:
+        export(path, cached if cached is not None else mixer.render(tracks)[0])
+        return "Spurmix"
+
+    length = max(t.clips[-1].end for t in musical)
+    guides = [t for t in tracks if t.role == "Melodievorlage" and not t.mute and t.clips]
+    backing = [t for t in audible if t.role in ("Beat", "Keyboard")]
+    status("Automix · Gesang und Begleitung werden vorbereitet …")
+    if guides and backing and length >= RATE:
+        with tempfile.TemporaryDirectory(prefix="songstudio-mix-") as folder:
+            folder = Path(folder)
+            references = ((guides, "vorlage.wav", False), (backing, "musik.wav", True))
+            for lanes, name, use_gain in references:
+                audio = timeline(lanes, length, 2, use_gain)
+                if np.max(np.abs(audio.mean(axis=1))) < 1e-4:
+                    break
+                sf.write(folder / name, audio, RATE, subtype="FLOAT")
+                del audio
+            else:
+                inputs = []
+                for i, t in enumerate(takes):
+                    audio = timeline([t], length, 1, False)
+                    if np.max(np.abs(audio)) >= 1e-4:
+                        source = folder / f"take-{i}.wav"
+                        sf.write(source, audio, RATE, subtype="FLOAT")
+                        inputs.append(dict(pfad=str(source), name=t.name, db=t.gain - t.import_gain))
+                    del audio
+                if inputs:
+                    # Preserve manually mixed or bypassed vocals as a separate bus.
+                    others = [t for t in audible if t.role == "Gesang" and t not in takes]
+                    extra = None
+                    if others:
+                        context = [replace(t, solo=t in others, mute=t.mute or t in takes)
+                                   for t in tracks]
+                        extra = Mixer().render(context)[0]
+                    processor = load_processor()
+                    options = dict(automatisch=True, autotune_tempo_ms=None,
+                                   melodie_stellen="auto", auto_ausrichten=False)
+                    def render(temp):
+                        processor.process(inputs, options, extra_vocals=extra, out_name="Mix",
+                                          inst_path=str(folder / "musik.wav"), voc_path=str(folder / "vorlage.wav"),
+                                          output_path=temp, brackets=False, status=status)
+                    atomic_file(path, render)
+                    return "Referenz-Automix"
+
+    # No usable vocal reference, or only a short fragment. The editor's tuner
+    # can also follow the instrumental, and supports solo takes and short clips.
+    status("Automix · Tonhöhe und Gesangspegel werden im Spurmix abgestimmt …")
+    adjusted = [replace(t, tune=True, clarity=True, balance=True, gain=t.gain - t.import_gain)
+                if t in takes else t for t in tracks]
+    export(path, Mixer().render(adjusted)[0])
+    return "Gesangs-Automix"

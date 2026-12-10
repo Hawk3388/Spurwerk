@@ -1,0 +1,365 @@
+"""Audio, nichtdestruktive Spuren und selbstenthaltende Songstudio-Projekte."""
+from dataclasses import dataclass, field, replace
+from functools import lru_cache
+import json
+import math
+import os
+import shutil
+from pathlib import Path
+import tempfile
+from zipfile import ZipFile
+
+import numpy as np
+from scipy import signal
+from scipy.ndimage import gaussian_filter1d
+import soundfile as sf
+
+from stimmen import correct
+import melodie
+
+RATE = 44100
+ROLES = ("Beat", "Gesang", "Keyboard", "Melodievorlage")
+NOTES = ("C", "Des", "D", "Es", "E", "F", "Fis", "G", "As", "A", "B", "H")
+KEYS = ("Alle Halbtöne",) + tuple(n + "-Dur" for n in NOTES) + tuple(n + "-Moll" for n in NOTES)
+MAJOR = (6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88)
+MINOR = (6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17)
+
+
+def resample(audio, source_rate, target_rate):
+    if source_rate == target_rate:
+        return np.ascontiguousarray(audio, dtype=np.float32)
+    gcd = math.gcd(int(source_rate), int(target_rate))
+    return np.ascontiguousarray(signal.resample_poly(audio, target_rate // gcd, source_rate // gcd, axis=0), dtype=np.float32)
+
+
+@dataclass(eq=False)
+class Asset:
+    samples: np.ndarray
+    peaks: np.ndarray = field(init=False)
+
+    def __post_init__(self):
+        if self.samples.ndim != 2 or self.samples.shape[1] not in (1, 2) or not len(self.samples):
+            raise ValueError("Eine nichtleere Mono- oder Stereospur wird benötigt.")
+        self.samples = np.ascontiguousarray(self.samples, dtype=np.float32)
+        if not np.isfinite(self.samples).all():
+            raise ValueError("Die Aufnahme enthält ungültige Samples.")
+        self.samples.flags.writeable = False
+        self.peaks = np.maximum.reduceat(np.abs(self.samples), np.arange(0,len(self.samples),512), axis=0)
+
+
+@dataclass(frozen=True)
+class Clip:
+    asset: Asset
+    start: int
+    stop: int
+    offset: int
+    name: str = ""
+
+    @property
+    def end(self):
+        return self.offset + self.stop - self.start
+
+
+@dataclass(frozen=True, eq=False)
+class Track:
+    asset: Asset
+    name: str
+    role: str
+    stop: int
+    start: int = 0
+    offset: int = 0
+    gain: float = 0.0
+    mute: bool = False
+    solo: bool = False
+    tune: bool = True
+    strength: int = 65
+    key: int = -1
+    clarity: bool = True
+    balance: bool = True
+    room: bool = False
+    dry: bool = False
+    tuning_mode: str = "music"
+    extra_clips: tuple = ()
+    clip_name: str = ""
+    channels: int = 0
+    auto_mix: bool = False
+    import_gain: float = 0.0
+
+    def __post_init__(self):
+        if self.channels not in (0,1,2):
+            raise ValueError("Eine Audiospur benötigt einen oder zwei Kanäle.")
+        channels = max(self.channels,self.asset.samples.shape[1])
+        for clip in self.extra_clips:
+            channels = max(channels,clip.asset.samples.shape[1])
+        object.__setattr__(self,"channels",channels)
+
+    @classmethod
+    def empty(cls, name, channels):
+        return cls(Asset(np.zeros((1,channels),dtype="float32")),name,"Gesang",0,
+                   tune=False,clarity=False,balance=False)
+
+    @property
+    def clips(self):
+        if self.stop == self.start:
+            return ()
+        return (Clip(self.asset, self.start, self.stop, self.offset, self.clip_name),) + self.extra_clips
+
+    def with_clips(self, clips):
+        clips = tuple(sorted(clips, key=lambda clip: clip.offset))
+        if clips == self.clips:
+            return self
+        if not clips:
+            return replace(self, start=0, stop=0, offset=0, extra_clips=(), clip_name="")
+        first = clips[0]
+        return replace(self, asset=first.asset, start=first.start, stop=first.stop,
+                       offset=first.offset, extra_clips=clips[1:], clip_name=first.name)
+
+    @property
+    def length(self):
+        return self.stop - self.start
+
+    @property
+    def clip(self):
+        return self.asset.samples[self.start:self.stop]
+
+
+def read_audio(file):
+    samples, sr = sf.read(file, always_2d=True, dtype="float32")
+    if samples.shape[1] > 2:
+        raise ValueError("Bitte eine Mono- oder Stereodatei wählen.")
+    return Asset(resample(samples, sr, RATE))
+
+
+def from_file(path, role):
+    asset = read_audio(path)
+    return Track(asset, Path(path).stem, role, len(asset.samples))
+
+
+@lru_cache(maxsize=24)
+def chroma(asset, start, stop):
+    """Sample spectral peaks across the arrangement; weight sustained tonal material."""
+    x = asset.samples[start:stop]
+    window_size = 8192
+    hist = np.zeros(12)
+    if len(x) < window_size:
+        return hist
+    window = np.hanning(window_size)
+    for i in np.linspace(0, len(x) - window_size, min(160, 1 + len(x) // 4096), dtype=int):
+        frame = x[i:i + window_size]
+        # Use magnitudes from both channels to avoid stereo phase cancellation.
+        mag = np.abs(np.fft.rfft(frame * window[:, None], axis=0)).mean(axis=1)
+        band = mag[12:365]
+        if band.max() < .05 or band.max() < 5 * max(band.mean(), 1e-8):
+            continue
+        peaks, _ = signal.find_peaks(band, height=band.max() * .10, prominence=band.max() * .045)
+        if not len(peaks):
+            continue
+        peaks = peaks[np.argsort(band[peaks])[-10:]] + 12
+        a, b, c = np.log(np.maximum(1e-9, mag[np.stack((peaks-1, peaks, peaks+1))]))
+        shift = np.clip(.5 * (a-c) / np.minimum(a-2*b+c, -1e-9), -.5, .5)
+        notes = np.rint(69 + 12 * np.log2((peaks + shift) * RATE / (window_size * 440))).astype(int)
+        weights = mag[peaks] ** 0.8
+        np.add.at(hist, notes % 12, weights / weights.sum())
+    return hist
+
+
+def music_key(backing):
+    hist = sum((chroma(t.asset, t.start, t.stop) for t in backing), np.zeros(12))
+    if hist.sum() < 2 or (hist > hist.max() * .10).sum() < 3:
+        return 0
+    scores = [np.corrcoef(hist, np.roll(profile, root))[0, 1]
+              for profile in (MAJOR, MINOR) for root in range(12)]
+    best = int(np.argmax(scores))
+    return best + 1 if scores[best] >= .53 else 0
+
+
+def active_level(audio):
+    if not len(audio):
+        return 0.0
+    hop = 2205
+    power = np.einsum("ij,ij->i", audio, audio) / audio.shape[1]
+    starts = np.arange(0, len(power), hop)
+    rms = np.sqrt(np.add.reduceat(power, starts) / np.minimum(hop, len(power)-starts))
+    active = rms[rms > max(.0001, rms.max() * .06)]
+    return float(np.median(active)) if active.size else 0.0
+
+
+def polish(audio):
+    # Low-cut, gentle compression with a smoothed gain envelope, then presence.
+    filtered = signal.sosfilt(signal.butter(2, 75, "highpass", fs=RATE, output="sos"), audio, axis=0).astype("float32")
+    hop = 256
+    frames = np.arange(0, len(filtered), hop)
+    power = np.mean(filtered * filtered, axis=1)
+    rms = np.sqrt(np.add.reduceat(power, frames) / np.minimum(hop, len(power)-frames))
+    gain_db = -0.55 * np.maximum(20*np.log10(np.maximum(rms, 1e-7)) + 18, 0)
+    envelope = np.interp(np.arange(len(audio)), frames, gaussian_filter1d(gain_db, 2.5))
+    presence = signal.sosfilt(signal.butter(2, [2000, 5800], "bandpass", fs=RATE, output="sos"), filtered, axis=0)
+    return ((filtered + .23 * presence) * (10 ** ((envelope + 1.5) / 20))[:, None]).astype("float32")
+
+
+def space(audio):
+    out = audio.copy()
+    for seconds, gain in ((.031, .095), (.049, .072), (.077, .05), (.113, .035), (.171, .02)):
+        shift = round(RATE * seconds)
+        if shift < len(out):
+            out[shift:] += audio[:-shift, ::-1] * gain
+    return out
+
+
+class Mixer:
+    def __init__(self):
+        self.cache = {}
+        self.analysis = {}
+
+    def render(self, tracks):
+        owners = {}
+        parts = []
+        for lane in tracks:
+            # Adjacent pieces of the same take share a continuous effect pass.
+            runs = []
+            for clip in lane.clips:
+                if (runs and runs[-1].asset is clip.asset and runs[-1].end == clip.offset
+                        and runs[-1].stop == clip.start):
+                    runs[-1] = replace(runs[-1], stop=clip.stop)
+                else:
+                    runs.append(clip)
+            for clip in runs:
+                part = lane.with_clips((clip,))
+                parts.append(part)
+                owners[part] = lane
+        tracks = tuple(parts)
+        musical = [t for t in tracks if t.role != "Melodievorlage"]
+        solo = any(t.solo for t in musical)
+        audible = [t for t in musical if not t.mute and (not solo or t.solo)]
+        length = max((t.offset + t.length for t in musical), default=0)
+        mix = np.zeros((length, 2), dtype="float32")
+        backing = [t for t in musical if t.role != "Gesang" and not t.mute]
+        beat = [t for t in backing if t.role == "Beat"] or backing
+        key = music_key(beat)
+        # Keep the musical reference when a vocal is soloed for comparison.
+        for t in backing:
+            mix[t.offset:t.offset+t.length] += t.clip * (10 ** (t.gain/20))
+        reference = {id(t): active_level(mix[t.offset:t.offset+t.length])
+                     for t in audible if t.role == "Gesang" and t.balance and not t.dry}
+        mix.fill(0)
+        used = {}
+        analysis = {}
+        for t in audible:
+            audio = t.clip
+            gain = 10 ** (t.gain/20)
+            if t.role == "Gesang" and not t.dry:
+                selected_key = key if t.key == -1 else t.key
+                sources = melodie.context(tracks,t,t.tuning_mode) if t.tune and t.strength else ()
+                signature = (t.asset, t.start, t.stop, selected_key, t.strength if t.tune else 0,
+                             t.clarity, t.room, sources, t.offset if sources else 0, t.key >= 0)
+                entry = self.cache.get(signature)
+                if entry is None:
+                    counts = (0,0,0)
+                    if t.tune and t.strength:
+                        if sources:
+                            hz, voiced, ratios, counts = melodie.correction_plan(t,selected_key,sources)
+                            audio = melodie.apply_contour(audio,hz,voiced,ratios)
+                        else:
+                            audio = correct(audio, RATE, selected_key, t.strength)
+                    if t.clarity:
+                        audio = polish(audio)
+                    if t.room:
+                        audio = space(audio)
+                    entry = audio, active_level(audio), counts
+                used[signature] = entry
+                audio, level, counts = entry
+                owner = owners[t]
+                analysis[owner] = tuple(a+b for a,b in zip(analysis.get(owner, (0,0,0)), counts))
+                if t.balance and level > .0001:
+                    target = reference[id(t)] * .9 if reference[id(t)] > .0003 else .11
+                    gain *= np.clip(target / level, .25, 4)
+            mix[t.offset:t.offset+t.length] += audio * gain
+        self.cache = used
+        self.analysis = analysis
+        if mix.size:
+            mix *= min(1.0, .98 / max(.001, float(np.max(np.abs(mix)))))
+        return mix, key
+
+
+def atomic_file(path, write):
+    path = Path(path)
+    fd, temp = tempfile.mkstemp(prefix=".songstudio-", suffix=path.suffix, dir=path.parent)
+    os.close(fd)
+    try:
+        write(temp)
+        os.replace(temp, path)
+    finally:
+        Path(temp).unlink(missing_ok=True)
+
+
+def save_project(path, tracks):
+    def write(temp):
+        with ZipFile(temp, "w", allowZip64=True) as archive:
+            entries = []
+            assets = {}
+            for t in tracks:
+                entry = {k: v for k, v in vars(t).items()
+                         if k not in ("asset", "start", "stop", "offset", "extra_clips","clip_name")}
+                entry["clips"] = []
+                for clip in t.clips:
+                    member = assets.setdefault(clip.asset, f"spuren/{len(assets)}.wav")
+                    entry["clips"].append(dict(file=member, start=clip.start, stop=clip.stop, offset=clip.offset, name=clip.name))
+                entries.append(entry)
+            for asset, member in assets.items():
+                with tempfile.TemporaryFile() as raw:
+                    sf.write(raw, asset.samples, RATE, format="WAV", subtype="FLOAT")
+                    raw.seek(0)
+                    with archive.open(member, "w", force_zip64=True) as dest:
+                        shutil.copyfileobj(raw, dest, length=1024*1024)
+            archive.writestr("projekt.json", json.dumps({"version": 4, "tracks": entries}, ensure_ascii=False))
+    atomic_file(path, write)
+
+
+def load_project(path):
+    tracks = []
+    with ZipFile(path) as archive:
+        manifest = json.loads(archive.read("projekt.json"))
+        if manifest.get("version") not in (1, 2, 3, 4):
+            raise ValueError("Diese Projektversion wird nicht unterstützt.")
+        assets = {}
+        empty = Asset(np.zeros((1,1), dtype="float32"))
+        for entry in manifest["tracks"]:
+            data = dict(entry)
+            if manifest["version"] == 1:
+                data.setdefault("tuning_mode", "scale")
+            if manifest["version"] >= 3:
+                parts = data.pop("clips")
+            else:
+                parts = [dict(file=data.pop("file"), start=data.pop("start",0),
+                              stop=data.pop("stop"), offset=data.pop("offset",0))]
+            clips = []
+            for part in parts:
+                name = part["file"]
+                if name not in assets:
+                    with archive.open(name) as member:
+                        assets[name] = read_audio(member)
+                clip = Clip(assets[name], part["start"], part["stop"], part["offset"], str(part.get("name","")))
+                if (not all(type(v) is int for v in (clip.start, clip.stop, clip.offset))
+                        or not 0 <= clip.start < clip.stop <= len(clip.asset.samples)
+                        or clip.offset < (clips[-1].end if clips else 0)):
+                    raise ValueError("Ungültige Clipposition im Projekt.")
+                clips.append(clip)
+            track = Track(asset=empty, stop=0, **data).with_clips(clips)
+            if (track.role not in ROLES or track.tuning_mode not in ("scale", "music")
+                    or not 0 <= track.offset or not -1 <= track.key < len(KEYS)
+                    or not 0 <= track.strength <= 100 or not -60 <= track.gain <= 24):
+                raise ValueError("Ungültige Spurdaten im Projekt.")
+            tracks.append(track)
+    return tracks
+
+
+def export(path, mix):
+    if not len(mix):
+        raise ValueError("Das Projekt enthält noch keine Audiospur.")
+    def write(temp):
+        if Path(path).suffix.lower() == ".mp3":
+            sf.write(temp, mix, RATE, format="MP3")
+        else:
+            sf.write(temp, mix, RATE, format="WAV", subtype="PCM_24")
+    atomic_file(path, write)
+

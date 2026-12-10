@@ -1,0 +1,21 @@
+# Lokale Audacity-Installation, Fremdquellen und frühere Studio-Ausgaben
+/Programm/
+/Quellcode/
+/Entwicklung/
+/StudioLaufzeit/
+*.exe
+
+# Entwicklungs- und Build-Dateien
+/.venv/
+__pycache__/
+*.py[cod]
+/Studioquelle/build/
+/release/
+
+# Aufnahmen und Benutzerprojekte
+*.aup
+*.aup3*
+*.songstudio
+*.wav
+*.mp3
+*.mp4

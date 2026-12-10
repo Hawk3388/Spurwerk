@@ -1,0 +1,215 @@
+"""Mausgesten und Transport über die Studio-Oberfläche, mit simuliertem Audiogerät."""
+import sys
+import tkinter as tk
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import numpy as np
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from arrangement import CLIP_INSET, ROW, RULER
+from mischpult import Asset, RATE, Track
+from songstudio import Studio
+
+
+class ArrangementTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        try:
+            cls.root = tk.Tk()
+        except tk.TclError as exc:
+            raise unittest.SkipTest(str(exc))
+        cls.studio = Studio(cls.root)
+        cls.root.update()
+        cls.event_time = 1000
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.studio.closed = True
+        cls.studio.executor.shutdown(wait=True,cancel_futures=True)
+        cls.root.destroy()
+
+    def setUp(self):
+        app = self.studio
+        asset = Asset(np.full((6*RATE,1),.2,dtype="float32"))
+        tracks = (Track(asset,"Beat","Beat",6*RATE), Track(asset,"Einsatz","Keyboard",2*RATE,offset=RATE))
+        app.reset_project(tracks,None)
+        app.snap_enabled.set(True)
+        # Drain the background render before testing immediate transport controls.
+        while app.rendering:
+            app.executor.submit(lambda:None).result(timeout=10)
+            while not app.results.empty():
+                callback, result = app.results.get()
+                callback(result)
+        self.root.update_idletasks()
+
+    def mouse(self, sequence, x, row=0):
+        type(self).event_time += 600
+        self.studio.board.event_generate(sequence,x=round(x),y=RULER+row*ROW+45,time=self.event_time)
+
+    def test_snap_at_other_tracks_and_solid_selection(self):
+        app, canvas = self.studio,self.studio.board
+        app.set_view(RATE//2,4*RATE)
+        first,last = app.x_at(RATE)+4,app.x_at(3*RATE)-5
+        self.mouse("<Motion>",first)
+        guide, = canvas.find_withtag("snap")
+        self.assertAlmostEqual(canvas.coords(guide)[0],app.x_at(RATE))
+        self.mouse("<Button-1>",last)
+        self.mouse("<B1-Motion>",first,1)
+        self.mouse("<ButtonRelease-1>",first,1)
+        self.assertEqual(app.region,(RATE,3*RATE))
+        self.assertEqual(app.rows,(0,1))
+        areas = canvas.find_withtag("selection")
+        bands = [canvas.coords(item) for item in areas if canvas.itemcget(item,"fill")=="#385c83"]
+        for i in range(2):
+            np.testing.assert_allclose(bands[i],[app.x_at(RATE),RULER+i*ROW+CLIP_INSET,
+                                                 app.x_at(3*RATE),RULER+(i+1)*ROW-CLIP_INSET])
+        self.assertTrue(all(not canvas.itemcget(item,"stipple") for item in areas))
+        order = canvas.find_all()
+        self.assertLess(max(map(order.index,areas)),min(map(order.index,canvas.find_withtag("clip_detail"))))
+        app.snap_enabled.set(False)
+        self.mouse("<Button-1>",first)
+        self.mouse("<ButtonRelease-1>",first)
+        self.assertEqual(app.cursor,app.frame_at(round(first)))
+        self.assertNotEqual(app.cursor,RATE)
+
+    def test_stop_and_natural_end_return_to_clicked_sample(self):
+        app = self.studio
+        self.mouse("<Button-1>",app.x_at(RATE)+3)
+        self.mouse("<ButtonRelease-1>",app.x_at(RATE)+3)
+        with patch("transport.audio_rate",return_value=(RATE,2)), patch("transport.sd.OutputStream"):
+            app.play()
+            app.transport.send(np.zeros((500,2),dtype="float32"),500)
+            self.assertEqual(app.transport.location(),RATE+500)
+            app.set_view(3*RATE,RATE)
+            app.stop()
+            self.assertEqual(app.cursor,RATE)
+            self.assertLessEqual(app.view_start,app.cursor)
+            self.assertLess(app.cursor,app.view_start+app.span())
+            app.play()
+            self.assertEqual(app.transport.location(),RATE)
+            app.transport.position = len(app.transport.audio)
+            app.transport.finished.set()
+            app.tick()
+            self.assertFalse(app.transport.mode)
+            self.assertEqual(app.cursor,RATE)
+
+    def test_two_takes_keep_start_and_selection(self):
+        app = self.studio
+        app.record_role = "Keyboard"
+        self.mouse("<Button-1>",app.x_at(RATE)+3)
+        self.mouse("<ButtonRelease-1>",app.x_at(3*RATE)-3)
+        with patch("transport.audio_rate",return_value=(RATE,0)), patch("transport.sd.InputStream"):
+            for _ in range(2):
+                app.transport.begin(app.mix,app.cursor,None,0,1,False)
+                frames = np.ones((1024,1),dtype="float32")*.1
+                app.transport.input(frames,len(frames),None,SimpleNamespace(input_overflow=False))
+                app.stop()
+                self.assertEqual(app.tracks[-1].offset,RATE)
+                self.assertEqual(app.cursor,RATE)
+                self.assertEqual(app.region,(RATE,3*RATE))
+                self.assertEqual(app.tracks[-1].stop,1024)
+
+    def test_empty_space_context_menu_records_into_clicked_mono_lane(self):
+        app=self.studio
+        app.reset_project([],None)
+        event=SimpleNamespace(x_root=app.board.winfo_rootx()+200,y_root=app.board.winfo_rooty()+100)
+        with patch.object(app.track_menu,"tk_popup") as popup:
+            app.context_menu(event)
+            popup.assert_called_once()
+        app.track_menu.invoke("Mono-Spur hinzufügen")
+        self.assertEqual((len(app.tracks),app.tracks[0].channels,app.tracks[0].clips),(1,1,()))
+        self.mouse("<Button-1>",app.x_at(3*RATE))
+        self.mouse("<ButtonRelease-1>",app.x_at(3*RATE))
+        start=app.cursor
+        self.assertLess(abs(start-3*RATE),RATE//25)
+        old_input,old_listen=app.input_id,app.listen
+        app.input_id,app.listen=42,False
+        try:
+            with patch("transport.audio_rate",return_value=(RATE,0)), patch("transport.sd.InputStream") as stream:
+                for level in (.25,.5):
+                    app.record_btn.invoke()
+                    self.assertEqual(app.record_row,0)
+                    self.assertEqual(stream.call_args.kwargs["device"],42)
+                    self.assertEqual(stream.call_args.kwargs["channels"],1)
+                    chunk=np.full((2048,1),level,dtype="float32")
+                    app.transport.input(chunk,len(chunk),None,SimpleNamespace(input_overflow=False))
+                    app.mark_cursor()
+                    app.stop()
+                    clip,=app.tracks[0].clips
+                    self.assertEqual((app.selected,app.cursor,clip.offset),(0,start,start))
+                    np.testing.assert_array_equal(clip.asset.samples,chunk)
+                    if level==.25:
+                        self.assertEqual(len(app.tracks),1)
+                self.assertEqual(len(app.tracks),2)
+                self.assertTrue(app.tracks[1].mute)
+                np.testing.assert_array_equal(app.tracks[1].clip,np.full((2048,1),.25))
+                app.undo()
+                self.assertEqual(len(app.tracks),1)
+        finally:
+            app.input_id,app.listen=old_input,old_listen
+
+    def test_stereo_lanes_draw_two_independent_waveforms_at_each_zoom(self):
+        app=self.studio
+        app.reset_project([],None)
+        app.track_menu.invoke("Stereo-Spur hinzufügen")
+        old_input,old_listen=app.input_id,app.listen
+        app.input_id,app.listen=42,False
+        try:
+            with patch("transport.audio_rate",return_value=(RATE,0)), patch("transport.sd.InputStream") as stream:
+                app.record_btn.invoke()
+                self.assertEqual(stream.call_args.kwargs["channels"],2)
+                left=np.sin(np.arange(RATE*4)*.1).astype("float32")
+                chunk=np.column_stack((left,np.zeros_like(left)))
+                app.transport.input(chunk,len(chunk),None,SimpleNamespace(input_overflow=False))
+                app.stop()
+        finally:
+            app.input_id,app.listen=old_input,old_listen
+        self.assertEqual(len(app.tracks),1)
+        self.assertEqual(app.tracks[0].channels,2)
+        np.testing.assert_array_equal(app.tracks[0].clip,chunk)
+        for span in (RATE*20,RATE,64):
+            app.set_view(0,span)
+            kind="line" if span==64 else "polygon"
+            items=[i for i in app.board.find_withtag("clip_detail")
+                   if app.board.type(i)==kind and len(app.board.coords(i))>4]
+            self.assertEqual(len(items),2)
+            ly,ry=[app.board.coords(i)[1::2] for i in items]
+            self.assertGreater(max(ly)-min(ly),10)
+            self.assertLess(max(ly),min(ry))
+            self.assertEqual(max(ry),min(ry))
+        app.track_menu.invoke("Mono-Spur hinzufügen")
+        self.assertEqual(app.row_at(app.row_tops[1]-1),0)
+        self.assertEqual(app.row_at(app.row_tops[1]+1),1)
+
+    def test_microphone_and_backing_remain_separate_in_duplex_recording(self):
+        app=self.studio
+        backing=app.tracks
+        app.add_empty_track(1)
+        self.mouse("<Button-1>",app.x_at(RATE),row=2)
+        self.mouse("<ButtonRelease-1>",app.x_at(RATE),row=2)
+        previous=(app.input_id,app.listen)
+        app.input_id,app.listen=42,True
+        try:
+            with patch("transport.audio_rate",return_value=(RATE,2)), patch("transport.sd.Stream") as stream:
+                app.record_btn.invoke()
+                while app.rendering:
+                    app.executor.submit(lambda:None).result(timeout=10)
+                    while not app.results.empty():
+                        callback,result=app.results.get()
+                        callback(result)
+                self.assertEqual(stream.call_args.kwargs["channels"],(1,2))
+                voice=np.full((2048,1),.125,dtype="float32")
+                output=np.empty((2048,2),dtype="float32")
+                app.transport.duplex(voice,output,len(voice),SimpleNamespace(outputBufferDacTime=0,inputBufferAdcTime=0),
+                                     SimpleNamespace(input_overflow=False))
+                self.assertGreater(float(output.max()),.125)
+                app.record_btn.invoke()
+                self.assertEqual(app.tracks[:2],backing)
+                self.assertEqual(len(app.tracks),3)
+                self.assertEqual(app.tracks[2].offset,RATE)
+                np.testing.assert_array_equal(app.tracks[2].clip,voice)
+        finally:
+            app.input_id,app.listen=previous

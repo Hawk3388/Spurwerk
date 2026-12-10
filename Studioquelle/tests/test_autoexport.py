@@ -1,0 +1,82 @@
+from dataclasses import replace
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+import soundfile as sf
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from audacity_import import assign_export_roles
+from autoexport import export_mix
+from mischpult import Asset, Clip, Mixer, RATE, Track, load_project, save_project
+
+
+def track(name, hz, channels=1, **options):
+    a = .12 * np.sin(np.arange(RATE) * (2 * np.pi * hz / RATE))
+    samples = np.repeat(a.astype(np.float32)[:, None], channels, axis=1)
+    return Track(Asset(samples), name, "Beat", RATE, **options)
+
+
+class AutoexportTests(unittest.TestCase):
+    def setUp(self):
+        self.tracks = assign_export_roles([
+            track("Song_(Instrumental)", 220, 2),
+            track("Song_(Vocals)", 440, 2, mute=True),
+            track("Audio 1", 401, gain=20),
+            track("Gitarre", 330, mute=True),
+        ])
+
+    def test_imported_roles_gains_and_reopen(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "Mix.songstudio"
+            save_project(path, self.tracks)
+            beat, guide, voice, guitar = load_project(path)
+        self.assertEqual((beat.role, guide.role, voice.role, guitar.role),
+                         ("Beat", "Melodievorlage", "Gesang", "Beat"))
+        self.assertFalse(guide.mute)
+        self.assertTrue(guitar.mute)
+        self.assertTrue(voice.auto_mix)
+        self.assertEqual(voice.import_gain, 20)
+        original, = assign_export_roles([track("Band - Live", 440, 2)])
+        self.assertFalse(original.auto_mix)
+
+    def test_export_passes_edited_timeline_to_processor_and_publishes_atomically(self):
+        beat, guide, voice, muted = self.tracks
+        voice = replace(voice, gain=17).with_clips([Clip(voice.asset, 300, 6000, 1000)])
+        seen = []
+        def process(takes, opts, **args):
+            self.assertTrue(opts["automatisch"])
+            self.assertEqual([(t["name"], t["db"]) for t in takes], [("Audio 1", -3)])
+            audio, _ = sf.read(takes[0]["pfad"], dtype="float32")
+            np.testing.assert_array_equal(audio[1000:6700], voice.clip[:, 0])
+            self.assertFalse(audio[:1000].any() or audio[6700:].any())
+            np.testing.assert_array_equal(sf.read(args["inst_path"], dtype="float32")[0], beat.clip)
+            np.testing.assert_array_equal(sf.read(args["voc_path"], dtype="float32")[0], guide.clip)
+            seen.append(Path(args["inst_path"]))
+            Path(args["output_path"]).write_bytes(b"finished")
+        with tempfile.TemporaryDirectory() as folder, patch("autoexport.load_processor") as processor:
+            dest = Path(folder) / "mix.wav"
+            processor.return_value.process.side_effect = process
+            export_mix(dest, [beat, guide, voice, muted], Mixer(), cached=np.zeros((1, 2)))
+            self.assertEqual(dest.read_bytes(), b"finished")
+            self.assertFalse(seen[0].exists())
+            processor.return_value.process.side_effect = RuntimeError("DSP")
+            with self.assertRaisesRegex(RuntimeError, "DSP"):
+                export_mix(dest, self.tracks, Mixer())
+            self.assertEqual(list(dest.parent.iterdir()), [dest])
+            self.assertEqual(dest.read_bytes(), b"finished")
+
+    def test_solo_backing_and_no_guide_fallback(self):
+        beat, _, voice, _ = self.tracks
+        with tempfile.TemporaryDirectory() as folder, patch("autoexport.load_processor") as processor:
+            path = Path(folder) / "mix.wav"
+            self.assertEqual(export_mix(path, [replace(beat, solo=True), voice], Mixer()), "Spurmix")
+            np.testing.assert_allclose(sf.read(path)[0], beat.clip, atol=2e-7)
+            self.assertEqual(export_mix(path, [beat, voice], Mixer()), "Gesangs-Automix")
+            audio = sf.read(path)[0]
+            self.assertTrue(np.isfinite(audio).all())
+            self.assertGreater(np.max(np.abs(audio - beat.clip)), .02)
+            processor.assert_not_called()

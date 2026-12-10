@@ -1,0 +1,146 @@
+"""Abspielen und Overdubs über den gewählten Windows-Audioeingang."""
+import threading
+
+import numpy as np
+import sounddevice as sd
+
+from mischpult import RATE, resample
+
+
+def devices():
+    hosts = sd.query_hostapis()
+    return [(i, f"{d['name']}  ·  {hosts[d['hostapi']]['name'].replace('Windows ', '')}", d)
+            for i, d in enumerate(sd.query_devices())]
+
+
+def audio_rate(input_id, output_id, channels, listen):
+    in_device = sd.query_devices(input_id, "input") if input_id is not None else None
+    if in_device and channels>in_device["max_input_channels"]:
+        raise ValueError("Für diese Stereo-Spur ist ein Eingang mit zwei Kanälen nötig.")
+    out_device = sd.query_devices(output_id, "output") if listen else None
+    if in_device and out_device and in_device["hostapi"] != out_device["hostapi"]:
+        raise ValueError("Für Aufnahme mit Begleitung bei Eingang und Ausgang denselben Treiber wählen, zum Beispiel WASAPI.")
+    rates = [RATE, 48000] + [int(d["default_samplerate"]) for d in (in_device, out_device) if d]
+    output_channels = min(2, out_device["max_output_channels"]) if out_device else 0
+    for rate in dict.fromkeys(rates):
+        try:
+            if in_device:
+                sd.check_input_settings(input_id, channels, "float32", samplerate=rate)
+            if out_device:
+                sd.check_output_settings(output_id, output_channels, "float32", samplerate=rate)
+            return rate, output_channels
+        except sd.PortAudioError:
+            continue
+    raise ValueError("Diese Gerätekombination unterstützt keine gemeinsame Abtastrate. Andere Kanäle oder Geräte wählen.")
+
+
+def output_audio(mix, rate, channels):
+    if not len(mix):
+        return np.empty((0, channels), dtype=np.float32)
+    audio = mix if channels == 2 else mix.mean(axis=1, keepdims=True)
+    return resample(audio, RATE, rate)
+
+
+class Transport:
+    def __init__(self):
+        self.stream = None
+        self.mode = ""
+        self.finished = threading.Event()
+        self.blocks = []
+        self.position = self.record_start = 0
+        self.rate = RATE
+        self.input_peaks = (0.,)
+        self.preview = []
+        self.output_peaks = (0.,0.)
+        self.warning = ""
+        self.trim_latency = 0
+        self.has_timing = False
+
+    def begin(self, mix, cursor, output_id, input_id=None, channels=1, monitor=True):
+        self.stop()
+        self.finished.clear()
+        recording = input_id is not None
+        listen = not recording or (monitor and len(mix) > cursor)
+        self.rate, self.out_channels = audio_rate(input_id, output_id, channels, listen)
+        self.audio = output_audio(mix, self.rate, self.out_channels) if listen else None
+        self.position = round(cursor * self.rate / RATE)
+        self.record_start = cursor
+        self.blocks = []
+        self.warning = ""
+        self.trim_latency = 0
+        self.has_timing = False
+        self.input_peaks = (0.,)*channels
+        self.preview = []
+        self.mode = "record" if recording else "play"
+        settings = dict(samplerate=self.rate, dtype="float32", finished_callback=self.finished.set)
+        try:
+            if recording and listen:
+                self.stream = sd.Stream(device=(input_id, output_id), channels=(channels, self.out_channels),
+                                        callback=self.duplex, **settings)
+            elif recording:
+                self.stream = sd.InputStream(device=input_id, channels=channels, callback=self.input, **settings)
+            else:
+                self.stream = sd.OutputStream(device=output_id, channels=self.out_channels,
+                                              callback=self.output, **settings)
+            self.stream.start()
+        except BaseException:
+            self.stop()
+            raise
+
+    def send(self, out, frames):
+        audio = self.audio
+        chunk = audio[self.position:self.position+frames]
+        out.fill(0)
+        out[:len(chunk)] = chunk
+        peaks=np.max(np.abs(out),axis=0)
+        self.output_peaks=(peaks[0],peaks[-1])
+        self.position += frames
+
+    def output(self, out, frames, times, status):
+        if self.position >= len(self.audio):
+            raise sd.CallbackStop
+        self.send(out, frames)
+
+    def capture(self, data, status):
+        if status.input_overflow:
+            self.warning = "Der Eingang hat Samples ausgelassen. Prüfe die Aufnahme."
+        self.blocks.append(data.copy())
+        self.input_peaks = tuple(float(v) for v in np.max(np.abs(data),axis=0))
+        frame = max(self.record_start, round((self.position-self.trim_latency)*RATE/self.rate))
+        self.preview.append((frame,self.input_peaks))
+
+    def input(self, data, frames, times, status):
+        self.capture(data, status)
+        self.position += frames
+
+    def duplex(self, data, out, frames, times, status):
+        if not self.has_timing:
+            delay = times.outputBufferDacTime - times.inputBufferAdcTime
+            if 0 < delay < 2:
+                self.trim_latency = round(delay * self.rate)
+            self.has_timing = True
+        self.capture(data, status)
+        self.send(out, frames)
+
+    def location(self):
+        return max(0, round(self.position * RATE / self.rate))
+
+    def stop(self):
+        recording = self.mode == "record"
+        if self.stream is not None:
+            try:
+                self.stream.abort()
+            finally:
+                self.stream.close()
+                self.stream = None
+        self.mode = ""
+        self.audio = None
+        self.preview.clear()
+        if recording and self.blocks:
+            samples = np.concatenate(self.blocks, axis=0)
+            self.blocks.clear()
+            if len(samples) > self.trim_latency:
+                samples = samples[self.trim_latency:]
+            return resample(samples, self.rate, RATE)
+        return None
+

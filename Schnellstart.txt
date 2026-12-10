@@ -1,0 +1,46 @@
+SPURWERK
+
+Lade Spurwerk.exe aus dem GitHub-Release herunter und starte sie per Doppelklick.
+
+Dein erster Mix
+1. Klicke auf „Instrumental laden“ und öffne den Beat, zum Beispiel als MP3 oder WAV.
+2. Lade über „Spur hinzufügen → Gesang“ deine einzelne Stimme. Du kannst sie auch direkt aufnehmen.
+3. Wähle die Gesangsspur und starte die Wiedergabe. Klicke rechts auf „Natürlich“, „Pop“ oder „Hart“. Die Einstellung wirkt nur auf diese Spur. „Original anhören“ schaltet alle Stimmeffekte für den direkten Vergleich um.
+4. Über „Speichern“ behältst du die Originalaufnahmen und alle Einstellungen in einer .songstudio-Datei. „Exportieren“ erzeugt die fertige WAV- oder MP3-Datei.
+
+Die Stimme auf die Musik abstimmen
+„Melodie folgen“ ist bei neuen Gesangsspuren eingeschaltet. Spurwerk erkennt gesungene Töne und zieht sie in Richtung der Töne, die an derselben Stelle im Instrumental oder Keyboard hervortreten. Bei unklarer Begleitung verwendet es die ermittelte Tonart oder die nächstliegenden Halbtöne. Unter „Tonart automatisch“ kannst du die erlaubte Tonart auch selbst wählen.
+Für eine bestimmte Melodie lade über „Melodievorlage laden“ eine einzelne Referenzstimme oder einstimmig gespielte Melodie. Bei „Gods plan“ eignen sich die Datei mit „(Instrumental)“ als Beat und die Datei mit „(Vocals)“ als Melodievorlage. Lade deinen eigenen Take als Gesang. Schiebe die Vorlage so, dass die Phrasen am gleichen Zeitpunkt wie dein Take beginnen.
+Deutliche Noten der Vorlage haben Vorrang. Spurwerk wählt die nächstliegende Oktave der Stimme und verwendet bei großen Tonsprüngen wieder die Begleitung. Die Prozentwerte unter der Tonart zeigen, welcher Anteil der erkannten Gesangszeit von Vorlage oder Instrumental geführt wird. Die Vorlage ist beim Abspielen und im Export stumm. Ihr Schalter „Aktiv“ schaltet sie als Quelle ein oder aus.
+Der Stärkeregler dosiert den Eingriff. Mit ausgeschaltetem „Melodie folgen“ bleibt die bisherige Korrektur nach Tonart verfügbar. Ältere Projekte öffnen in diesem Modus. „Original anhören“ ermöglicht den direkten Vergleich.
+„Stimme klarer“ filtert tiefe Störanteile, gleicht Pegelspitzen aus und hebt die Sprachpräsenz an. „Pegel zur Musik“ richtet die Lautstärke der Stimme an der überlappenden Begleitung aus. „Kurzer Raum“ fügt kurze Reflexionen hinzu.
+Mit „Solo“ hörst du nur die ausgewählte Spur. Für den Klangvergleich im ganzen Mix verwende „Original anhören“.
+
+Gesang oder Keyboard aufnehmen
+Klicke mit der rechten Maustaste ins Arrangement und wähle „Mono-Spur hinzufügen“ für dein Mikrofon. Klicke in dieser Spur an den gewünschten Einsatz und drücke „Aufnehmen“ oder R. Spurwerk nimmt direkt über den gewählten Windows-Eingang in diese Spur auf. Über „Eingang …“ wählst du bei Bedarf ein anderes Mikrofon oder ein Audiointerface.
+Für ein Stereo-Keyboard wähle „Stereo-Spur hinzufügen“ und einen Eingang mit zwei Kanälen. Die obere Wellenform zeigt links (L), die untere rechts (R). Verbinde LINE OUT oder PHONES des Keyboards mit LINE IN am PC oder Audiointerface. Bei einem einzelnen Monokabel verwende eine Mono-Spur.
+Mit „Stopp“ oder erneutem Druck auf R beendest du die Aufnahme. Der Clip beginnt an deinem Einsatz, und der Abspielkopf kehrt dorthin zurück. Nimmst du über vorhandenes Audio auf, bleibt der überlappende Teil als stummer vorheriger Take auf einer eigenen Spur erhalten. Strg+Z macht den gesamten Aufnahmeschritt rückgängig.
+„Vorhandene Spuren beim Aufnehmen hören“ im Eingangsfenster spielt die Begleitung über den gewählten Ausgang ab. Verwende dafür Kopfhörer.
+Fehlt ein Eingang, aktiviere ihn in den Windows-Soundeinstellungen und starte das Studio nach dem Anschließen des Geräts neu.
+
+Spuren bearbeiten
+Ziehe direkt in einer Wellenform, um einen Zeitbereich zu markieren. Ziehe dabei über mehrere Spuren, um sie gemeinsam zu bearbeiten. Ein Doppelklick wählt den ganzen Clip. Mit Umschalt+Klick versetzt du die nähere Auswahlgrenze. Ein einfacher Klick setzt den Abspielkopf. Die Leertaste spielt die markierte Passage oder ab dem Abspielkopf.
+Mit Stopp oder erneutem Druck auf die Leertaste springst du zum gewählten Einsatz zurück. Das gilt auch am Ende der Wiedergabe.
+„Einrasten“ neben „Bearbeiten“ richtet Klicks und Auswahlgrenzen an den Clipkanten aller Spuren aus. Eine türkisfarbene Hilfslinie zeigt die erreichbare Kante. Schalte „Einrasten“ aus, um frei zwischen den Kanten zu wählen.
+Mit Strg+C kopierst du die Auswahl. Klicke an die Zielstelle und drücke Strg+V zum Einfügen. Ist dort ein Bereich markiert, ersetzt du ihn. Strg+X schneidet aus. Entf schließt die Lücke auf den ausgewählten Spuren. Strg+Alt+K entfernt den Bereich und lässt die Lücke stehen, damit spätere Einsätze an ihrer Stelle bleiben.
+Strg+I teilt Clips am Abspielkopf oder an beiden Auswahlgrenzen. Ziehe die Titelleiste eines Clips, um ihn innerhalb der Spur zu verschieben. Strg+D dupliziert die Auswahl auf neue Spuren. Strg+T behält nur den markierten Bereich der gewählten Spuren. Das Menü „Bearbeiten“ und der Rechtsklick in die Auswahl enthalten die Schnittbefehle.
+Strg+1 zoomt hinein, Strg+3 heraus. Strg+Mausrad zoomt an der Mausposition. Strg+E zeigt die Auswahl, Strg+F das ganze Projekt. Ziehe die horizontale Bildlaufleiste oder nutze Umschalt+Mausrad, um im Song zu scrollen. Mit den Pfeiltasten im Arrangement bewegst du den Abspielkopf, mit Umschalt+Pfeil erweiterst du die Auswahl. Bei starker Vergrößerung arbeitest du samplegenau.
+Strg+A markiert alle Spuren und die gesamte Projektlänge. Strg+Z macht eine Bearbeitung rückgängig, Strg+Y stellt sie wieder her. Im Menü „···“ des Spurkanals kannst du eine ganze Spur entfernen oder umbenennen.
+Speichere mit Strg+S. Strg+Umschalt+S speichert eine weitere Projektdatei.
+
+Audacity-Projekte öffnen
+Für den fertigen Song genügen „Öffnen“ und „Exportieren“. Beim Audacity-Import erkennt Spurwerk Gesangstakes, auch Mono-Aufnahmen wie „Audio 1“. Bei Dub-Projekten mit zusammengehörigen Spuren „(Instrumental)“ und „(Vocals)“ dient die Originalstimme als stumme Melodievorlage für die eigenen Takes. Oben im Gesangskanal zeigt „Automix beim Export“ die Zuordnung an.
+Beim Export mit Begleitung und Vorlage analysiert der Automix die Tonart, die Stimmung und den Klang des Originals. Es korrigiert jeden Take einzeln und mischt die Stimmen zur Musik. Die Vorschau spielt die aktuellen Spureinstellungen. Ohne separate Vorlage verwendet der Export die Tonhöhenkorrektur des Editors. Ein fertiger Stereomix ohne separate Gesangsspur wird als Mix exportiert.
+Falls eine Spur anders zugeordnet werden soll, wähle im Spurkanal unter „···“ den Spurtyp. „Automix beim Export“ lässt sich pro Gesangsspur umschalten. Wer eigene Klangeinstellungen wählt, exportiert diese Spur mit den gewählten Einstellungen. Beim Speichern als .songstudio bleibt die Zuordnung erhalten.
+Wähle unter „Öffnen“ (Strg+O) die .aup3-Datei aus. Spurwerk lädt den in Audacity gespeicherten Stand mit seinen Audiospuren, Clipnamen, Positionen, Schnitten und Stereokanälen. Mit Strg+S speicherst du deine Bearbeitung als eigene .songstudio-Datei.
+Bei älteren .aup-Projekten muss der zugehörige _data-Ordner neben der Projektdatei liegen. Enthält das Projekt Verweise auf externe Medien, öffne es zuerst in Audacity und speichere es dort als eigenständige .aup3-Datei.
+Tempo- und Tonhöhenänderungen an Clips sowie das Panorama werden beim Import ins Audio eingerechnet. Audacity-Echtzeiteffekte, Lautstärkehüllkurven, Text-, MIDI- und Zeitspuren bleiben im Originalprojekt. Für den Klang einer bestimmten Effektkette kannst du die bearbeitete Spur aus Audacity als WAV exportieren.
+
+Selbst bearbeiten
+In Studioquelle/songstudio.py und oberflaeche.py liegt die Oberfläche, in mischpult.py der Mixer mit Tonarterkennung und Projektformat. melodie.py enthält die zeitabhängige Instrumentalanalyse, Tonhöhenerkennung und Melodiekorrektur nach dem Verfahren aus Studioquelle/profi_mix.py. transport.py enthält die Audioaufnahme und Wiedergabe. stimmen.py bindet für den Tonartmodus x42-Autotune v0.8.11 ein. Die Lizenz steht in Studioquelle/x42/COPYING, der zugehörige Quellstand ist in der README verlinkt.
+Mit den Paketen in Studioquelle/requirements.txt lässt sich songstudio.py über Python 3.12 (64 Bit) direkt starten. Bauen.ps1 im selben Ordner erstellt mit PyInstaller eine neue Windows-Ausgabe unter build/dist/Spurwerk.exe.
