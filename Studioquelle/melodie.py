@@ -3,7 +3,7 @@ from functools import lru_cache
 
 import numpy as np
 from scipy import signal
-from scipy.ndimage import gaussian_filter1d, median_filter
+from scipy.ndimage import median_filter
 
 RATE = 44100
 HOP = 441
@@ -20,6 +20,53 @@ def mono(samples):
 def runs(mask):
     change = np.diff(np.r_[False, mask, False].astype(np.int8))
     return zip(np.flatnonzero(change == 1), np.flatnonzero(change == -1))
+
+
+def stable_pitch(hz, error, voiced, loud):
+    """Stabilize YIN estimates in place without carrying notes across breaths."""
+    for a, b in runs(~voiced):
+        if a == 0 or b == len(hz) or b - a > 2:
+            continue
+        if not loud[a:b].all() or error[a:b].max() > .30:
+            continue
+        if abs(12 * np.log2(hz[a-1] / hz[b])) < 1:
+            hz[a:b] = np.linspace(hz[a-1], hz[b], b-a+2)[1:-1]
+            voiced[a:b] = True
+    for a, b in runs(voiced):
+        # A YIN window still includes part of the preceding vowel after a
+        # consonant starts. End the crossfade at the last reliable frame.
+        if error[a] > .12:
+            voiced[a] = False
+            a += 1
+        if b > a and error[b-1] > .12:
+            b -= 1
+            voiced[b] = False
+        if b - a < 5:
+            voiced[a:b] = False
+            continue
+        pitch = median_filter(hz[a:b], size=5, mode="nearest")
+        center = median_filter(pitch, size=15, mode="nearest")
+        # Repair isolated octave errors only when the two estimates agree
+        # on pitch class. Sustained changes of register remain intact.
+        delta = 12 * np.log2(pitch / center)
+        octave = np.rint(delta / 12)
+        fix = (octave != 0) & (np.abs(delta - 12 * octave) < 1)
+        pitch[fix] /= 2 ** octave[fix]
+        hz[a:b] = pitch
+
+
+def smooth_correction(delta, tempo_ms, hop_s):
+    """Filter the correction in semitones, using the local retune speed."""
+    alpha = np.broadcast_to(np.exp(-1000 * hop_s / np.maximum(tempo_ms, 1)), delta.shape)
+    result = delta.copy()
+    # Limit abrupt changes even on hard-tuned material. Run both ways to
+    # keep the transition centered on the singer's note change.
+    limit = 65 * hop_s
+    for values, rates in ((result, alpha), (result[::-1], alpha[::-1])):
+        for i in range(1, len(values)):
+            step = (values[i] - values[i-1]) * (1 - rates[i])
+            values[i] = values[i-1] + min(limit, max(-limit, step))
+    return result
 
 
 @lru_cache(maxsize=6)
@@ -51,12 +98,9 @@ def pitches(asset, start, stop):
         hz[dest] = 16000/(minlag+idx+shift)
         error[dest] = b
         rms[dest] = np.sqrt(power[:,width]/width)
-    voiced = (error < .20) & (rms > max(.00015,np.percentile(rms,95)*.01)) & (hz>65) & (hz<900)
-    for a,b in runs(voiced):
-        if b-a < 5:
-            voiced[a:b] = False
-        else:
-            hz[a:b] = median_filter(hz[a:b],size=5,mode="nearest")
+    loud = rms > max(.00015,np.percentile(rms,95)*.01)
+    voiced = (error < .20) & loud & (hz>65) & (hz<900)
+    stable_pitch(hz, error, voiced, loud)
     return hz, error, voiced
 
 
@@ -148,40 +192,46 @@ def correction_plan(voice, key, sources):
     notes[guided] = target[guided]
     delta = np.zeros(len(hz))
     for a,b in runs(voiced):
-        centers = median_filter(notes[a:b],size=5,mode="nearest")
-        cents = (centers-midi[a:b]) * voice.strength/100
-        delta[a:b] = gaussian_filter1d(cents, max(.55,3.8-.032*voice.strength),mode="nearest")
+        centers = median_filter(notes[a:b],size=5,mode="reflect")
+        correction = (centers-midi[a:b]) * voice.strength/100
+        delta[a:b] = smooth_correction(correction, 38-.32*voice.strength, HOP/RATE)
     counts = (int((local & ~guided).sum()),int(guided.sum()),int(voiced.sum()))
     return hz, voiced, 2**(delta/12), counts
 
 
-def apply_contour(samples, hz, voiced, ratio):
+def apply_contour(samples, hz, voiced, ratio, hop=HOP, formant=1.0):
     """Pitch-synchronous overlap-add, shared marks preserve stereo timing and clip length."""
     out = samples.copy()
     if len(samples) < RATE//25:
         return out
-    margin = RATE//60+4
+    margin = int(RATE/60*max(1., formant))+4
     x = np.pad(samples,((margin,margin),(0,0)))
-    analysis = np.pad(signal.sosfiltfilt(signal.butter(2,900,fs=RATE,output="sos"),mono(samples)),margin)
+    reference = mono(samples)
     windows = {}
     for a,b in runs(voiced):
-        start,end = max(0,a*HOP-HOP//2),min(len(samples),b*HOP-HOP//2)
+        start, end = a*hop, min(len(samples), (b-1)*hop)
         size = end-start
-        if size<RATE*.04 or np.max(np.abs(np.log2(ratio[a:b])))<.001:
+        if size<RATE*.04 or (formant == 1 and np.max(np.abs(np.log2(ratio[a:b])))<.001):
             continue
-        frames = np.arange(a,b)*HOP-start
+        # Center pitch marks on the fundamental, even for bass voices with
+        # stronger overtones. Filter beyond the boundaries to avoid ringing.
+        cutoff = np.clip(1.5*np.median(hz[a:b]),120,1100)
+        lo, hi = max(0,start-RATE//20), min(len(samples),end+RATE//20)
+        filt = signal.butter(2,cutoff,fs=RATE,output="sos")
+        analysis = signal.sosfiltfilt(filt,reference[lo:hi])[start-lo:end-lo]
+        frames = np.arange(a,b)*hop-start
         grid = np.arange(size)
         periods = RATE/np.interp(grid,frames,hz[a:b])
         ratios = np.interp(grid,frames,ratio[a:b])
-        mark = int(np.argmax(analysis[margin+start:margin+start+int(periods[0])]))
+        mark = int(np.argmax(analysis[:int(periods[0])]))
         marks = []
         while mark<size:
             marks.append(mark)
             period = periods[mark]
-            lo,hi = mark+int(.7*period),mark+int(1.3*period)+1
+            lo,hi = mark+int(.8*period),mark+int(1.2*period)+1
             if hi>=size:
                 break
-            mark = lo+int(np.argmax(analysis[margin+start+lo:margin+start+hi]))
+            mark = lo+int(np.argmax(analysis[lo:hi]))
         if len(marks)<3:
             continue
         marks=np.asarray(marks)
@@ -199,14 +249,21 @@ def apply_contour(samples, hz, voiced, ratio):
             w=windows[p]
             lo=margin+int(round(dest))-p
             orig=margin+start+mark-p
-            acc[lo:lo+len(w)] += x[orig:orig+len(w)]*w[:,None]
+            grain = x[orig:orig+len(w)]
+            if formant != 1.0:
+                radius = int(p*formant) + 2
+                center = margin+start+mark
+                source = x[center-radius:center+radius+1]
+                positions = np.arange(-p,p+1)*formant + radius
+                grain = np.column_stack([np.interp(positions,np.arange(len(source)),ch) for ch in source.T])
+            acc[lo:lo+len(w)] += grain*w[:,None]
             weight[lo:lo+len(w)] += w
             d=min(int(dest),size-1)
             dest += periods[d]/ratios[d]
         w=weight[margin:margin+size]
         processed=acc[margin:margin+size]/np.maximum(w[:,None],1e-8)
         wet=np.clip((w-.25)*4,0,1)
-        fade=min(round(.008*RATE),size//2)
+        fade=min(round(.015*RATE),size//3)
         wet[:fade]*=np.linspace(0,1,fade)
         wet[-fade:]*=np.linspace(1,0,fade)
         out[start:end] += (processed-samples[start:end])*wet[:,None]

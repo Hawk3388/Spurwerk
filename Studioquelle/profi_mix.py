@@ -27,7 +27,8 @@ import time
 import numpy as np
 import soundfile as sf
 from scipy import signal
-from scipy.ndimage import maximum_filter1d, uniform_filter1d
+from scipy.ndimage import maximum_filter1d, median_filter, uniform_filter1d
+from melodie import apply_contour, stable_pitch, smooth_correction
 
 SR = 44100
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -224,16 +225,9 @@ def yin(x, fmin=65.0, fmax=900.0):
         f0[a:a + n] = sr / (tmin + i + shift)
         ap[a:a + n] = B
         rms[a:a + n] = np.sqrt(cs[:, W] / W)
-    loud = rms > np.percentile(rms, 95) * db(-40)
+    loud = rms > max(1e-5, np.percentile(rms, 95) * db(-40))
     voiced = (ap < 0.2) & loud & (f0 > fmin) & (f0 < fmax)
-    # Ausreisser glätten, sehr kurze Stücke verwerfen
-    lf = np.where(voiced, np.log2(np.maximum(f0, 1)), 0)
-    med = signal.medfilt(lf, 5)
-    f0 = np.where(voiced & (med > 0), 2 ** med, f0)
-    runs = voiced_runs(voiced)
-    for s, e in runs:
-        if e - s < 5:
-            voiced[s:e] = False
+    stable_pitch(f0, ap, voiced, loud)
     return f0, ap, voiced, hop / sr
 
 
@@ -334,13 +328,11 @@ def autotune_ratios(f0, voiced, hop_s, scale_pcs, strength, retune_ms, ref_midi=
 
     for s, e in voiced_runs(voiced):
         prev = None
-        r_ms = tempo_f[(s + e) // 2]
-        alpha = np.exp(-hop_s / (r_ms / 1000)) if r_ms > 0 else 0.0
-        c = np.zeros(e - s)
+        notes = np.zeros(e - s)
         for j, m in enumerate(midi[s:e]):
             own = nearest(m)
-            q = m
             rm = ref_midi[s + j] if ref_midi is not None and s + j < len(ref_midi) else np.nan
+            q = m
             if not np.isnan(rm):
                 t = rm + 12 * np.round((m - rm) / 12)  # Melodie des Originals, Oktave mit kleinstem Sprung
                 if t - m > 6:
@@ -353,11 +345,9 @@ def autotune_ratios(f0, voiced, hop_s, scale_pcs, strength, retune_ms, ref_midi=
                 n = prev
             prev = n
             # Grobe Verschiebung (andere Note) immer ganz, Feinkorrektur mit der Autotune-Stärke
-            c[j] = (n - m) - (1 - strength) * (own - m)
-        if alpha > 0:  # Retune-Geschwindigkeit: vor- und rückwärts glätten (keine Verzögerung)
-            c = signal.lfilter([1 - alpha], [1, -alpha], c, zi=[c[0] * alpha])[0]
-            c = signal.lfilter([1 - alpha], [1, -alpha], c[::-1], zi=[c[-1] * alpha])[0][::-1]
-        corr[s:e] = c
+            notes[j] = n - (1 - strength) * (own - m)
+        notes = median_filter(notes, size=5, mode="reflect")
+        corr[s:e] = smooth_correction(notes - midi[s:e], tempo_f[s:e], hop_s)
     return 2 ** (corr / 12), corr, melody
 
 
@@ -514,95 +504,9 @@ def bracket_ranges():
     return ranges, missing
 
 
-def oktaven_reparieren(f0, voiced):
-    """Einzelne Frames, bei denen die Tonhöhenerkennung eine Oktave daneben liegt, korrigieren."""
-    f0 = f0.copy()
-    for a, b in voiced_runs(voiced):
-        if b - a < 5:
-            continue
-        m = 12 * np.log2(np.maximum(f0[a:b], 1))
-        k = min(15, b - a)
-        med = signal.medfilt(m, k if k % 2 else k - 1)
-        d = m - med
-        okt = np.round(d / 12)
-        fix = (np.abs(d) > 7) & (okt != 0)
-        m[fix] -= 12 * okt[fix]
-        f0[a:b] = 2 ** (m / 12)
-    return f0
-
-
 def psola(x, f0, voiced, ratios, hop_s, formant=1.0):
-    """Tonhöhe zeitabhängig verschieben (TD-PSOLA). formant < 1 = tiefere/größere Stimme, > 1 = heller."""
-    out = x.copy()
-    maxp = int(SR / 60) + 2
-    xp = np.pad(x, maxp)
-    xl = np.zeros(len(x) + 2 * maxp)
-    hop = int(round(hop_s * SR))
-    fade = int(0.008 * SR)
-    hann = {}
-    for a, b in voiced_runs(voiced):
-        if formant == 1.0 and np.abs(np.log2(ratios[a:b])).max() < 0.002:  # < 2,4 Cent -> nichts zu tun
-            continue
-        s, e = max(0, a * hop - hop // 2), min(len(x), (b - 1) * hop + hop // 2)
-        if e - s < int(0.04 * SR):
-            continue
-        # Tiefpass knapp über dem Grundton -> genau eine Spitze pro Schwingung (saubere Schnittpunkte)
-        fc = float(np.clip(1.5 * np.median(f0[a:b]), 120, 900))
-        pad = int(0.05 * SR)
-        s0, e0 = max(0, s - pad), min(len(x), e + pad)
-        xl[maxp + s0:maxp + e0] = signal.sosfiltfilt(signal.butter(2, fc, "lp", fs=SR, output="sos"), x[s0:e0])
-        tt = np.arange(s, e) / SR
-        ft = np.arange(a, b) * hop_s
-        per = SR / np.interp(tt, ft, f0[a:b])
-        rat = np.interp(tt, ft, ratios[a:b])
-        n = e - s
-        # Analyse-Marken: ein Punkt pro Schwingung, auf den Maxima
-        p0 = int(per[0])
-        m = s + int(np.argmax(xl[maxp + s:maxp + s + p0]))
-        marks = []
-        while m < e:
-            marks.append(m)
-            p = per[min(m - s, n - 1)]
-            lo, hi = int(m + 0.7 * p), int(m + 1.3 * p) + 1
-            if hi >= e:
-                break
-            m = lo + int(np.argmax(xl[maxp + lo:maxp + hi]))
-        if len(marks) < 3:
-            continue
-        marks = np.array(marks)
-        y = np.zeros(n + 2 * maxp)
-        ws = np.zeros(n + 2 * maxp)
-        ts = float(marks[0])
-        while ts < e:
-            k = int(np.searchsorted(marks, ts))
-            if k > 0 and (k == len(marks) or ts - marks[k - 1] < marks[k] - ts):
-                k -= 1
-            mk = marks[k]
-            p = int(per[min(mk - s, n - 1)])
-            w = hann.get(p)
-            if w is None:
-                w = hann[p] = np.hanning(2 * p + 1)
-            pos = int(round(ts)) - s + maxp - p
-            if 0 <= pos and pos + 2 * p + 1 <= len(y):
-                if formant == 1.0:
-                    grain = xp[maxp + mk - p:maxp + mk + p + 1]
-                else:  # Grain zeitlich strecken/stauchen -> Formanten verschieben, Tonhöhe bleibt
-                    lo = maxp + mk - int(p * formant) - 2
-                    src = xp[lo:maxp + mk + int(p * formant) + 3]
-                    grain = np.interp(np.arange(-p, p + 1) * formant + (maxp + mk - lo),
-                                      np.arange(len(src)), src)
-                y[pos:pos + 2 * p + 1] += grain * w
-                ws[pos:pos + 2 * p + 1] += w
-            ts += p / rat[min(int(ts) - s, n - 1)]
-        y, ws = y[maxp:maxp + n], ws[maxp:maxp + n]
-        orig = x[s:e]
-        res = np.where(ws > 0.3, y / np.maximum(ws, 1e-9), orig)
-        f = min(fade, n // 4)
-        mix = np.ones(n)
-        mix[:f] = np.linspace(0, 1, f)
-        mix[-f:] = np.linspace(1, 0, f)
-        out[s:e] = orig + (res - orig) * mix
-    return out.astype(np.float32)
+    """Use the same pitch marks and overlap transitions as the stereo editor."""
+    return apply_contour(x[:, None], f0, voiced, ratios, round(hop_s * SR), formant)[:, 0]
 
 
 # ----------------------------------------------------------------- Klang
@@ -621,22 +525,15 @@ def align_phrases(user, ref, max_ms=250, min_corr=0.4):
     if len(loud) == 0:
         return user, []
     act = env > np.percentile(loud, 95) - 30
-    # Phrasen: Abschnitte zwischen Pausen (>= 150 ms); lange Abschnitte an der leisesten Stelle teilen
-    raw_ph = voiced_runs(uniform_filter1d(act.astype(float), 15) > 0.02)
-    phrases = []
-    while raw_ph:
-        s, e = raw_ph.pop(0)
-        if e - s > 400:  # > 4 s
-            sm = uniform_filter1d(env[s:e], 10)
-            cut = s + 150 + int(np.argmin(sm[150:-150])) if e - s > 300 else (s + e) // 2
-            raw_ph[:0] = [(s, cut), (cut, e)]
-        elif e - s >= 60:
-            phrases.append((s, e))
+    # Never split a sustained vowel. Short syllables also reserve their space.
+    phrases = voiced_runs(maximum_filter1d(act.astype(float), 15, mode="constant") > 0)
     out = user.copy()
     fade = int(0.015 * SR)
     shifts = []
     maxl = max_ms // 10
     for k, (s, e) in enumerate(phrases):
+        if e - s < 60 or s == 0 or e == len(env):
+            continue
         a = ou[s:e]
         best_c, best_l = -1.0, 0
         for lag in range(-maxl, maxl + 1):
@@ -653,8 +550,12 @@ def align_phrases(user, ref, max_ms=250, min_corr=0.4):
         # nur verschieben, wenn eindeutig besser als vorher und nicht am Rand des Suchbereichs
         if best_c < min_corr or abs(best_l) < 2 or best_c - c0 < 0.08 or abs(best_l) >= maxl:
             continue
-        lo = max(s * hop - int(0.1 * SR), phrases[k - 1][1] * hop if k > 0 else 0)
-        hi = min(e * hop + int(0.2 * SR), phrases[k + 1][0] * hop if k + 1 < len(phrases) else len(user))
+        # Share the silence between adjacent phrases, even if both move.
+        left = (phrases[k - 1][1] + s) // 2 if k else 0
+        right = (e + phrases[k + 1][0]) // 2 if k + 1 < len(phrases) else len(env)
+        if s + best_l < left or e + best_l > right:
+            continue
+        lo, hi = s * hop, e * hop
         w = np.ones(hi - lo, np.float32)
         f = min(fade, (hi - lo) // 4)
         w[:f], w[-f:] = np.linspace(0, 1, f), np.linspace(1, 0, f)
@@ -688,10 +589,20 @@ def track_offset(user, ref, max_ms=400):
     if len(idx) < 200:
         return 0.0, 0.0
     a = ou[idx]
-    cs = np.array([np.corrcoef(a, orf[idx + lag])[0, 1] for lag in range(-maxl, maxl + 1)])
+    if a.std() < 1e-8:
+        return 0.0, 0.0
+    cs = np.zeros(2 * maxl + 1)
+    for i, lag in enumerate(range(-maxl, maxl + 1)):
+        target = orf[idx + lag]
+        if target.std() >= 1e-8:
+            cs[i] = np.corrcoef(a, target)[0, 1]
     k = int(np.argmax(cs))
     lag = k - maxl
     if abs(lag) < 2 or abs(lag) >= maxl or cs[k] - cs[maxl] < 0.05 or cs[k] < 0.3:
+        return 0.0, float(cs[k])
+    # Leave an active first/last syllable intact when shifting a full track.
+    edge = act[-lag:] if lag > 0 else act[:-lag]
+    if edge.any():
         return 0.0, float(cs[k])
     return lag * hop / SR, float(cs[k])
 
@@ -709,12 +620,17 @@ def match_width(bus, ref2):
 
 def gate(x, floor_db=-26):
     """Pausen leiser machen (Raumrauschen, Kabelbrummen, leise Geräusche)."""
-    env = np.sqrt(uniform_filter1d(x.astype(np.float64) ** 2, int(0.02 * SR)) + 1e-12)
+    energy = uniform_filter1d(x.astype(np.float64) ** 2, int(0.02 * SR))
+    env = np.sqrt(np.maximum(energy, 0) + 1e-12)
     loud = env[env > 1e-5]
     if len(loud) == 0:
         return x
-    thr = max(np.percentile(loud, 10) * db(12), np.percentile(loud, 95) * db(-45))
-    g = np.where(env > thr, 1.0, db(floor_db))
+    # A continuous take may have no noise-only frames. Keep the gate well
+    # below normal syllable level and use a soft 12 dB transition.
+    low, high = np.percentile(loud, [10, 95])
+    thr = np.clip(low * db(12), high * db(-45), high * db(-30))
+    opening = np.clip((20 * np.log10(env / thr) + 6) / 12, 0, 1)
+    g = db(floor_db * (1 - opening))
     g = maximum_filter1d(g, int(0.15 * SR))           # offen halten (Release / Hold)
     g = uniform_filter1d(g, int(0.02 * SR))           # weich
     return (x * g).astype(np.float32)
@@ -897,41 +813,18 @@ def ref_noten(rf0, rap, rvoiced, tuning, zonen):
     return [(a, b + 1, float(np.median(v))) for a, b, v in ev if len(v) >= 3]
 
 
-def melodie_silben(f0, voiced, noten, zonen, scale_pcs):
-    """Zielton pro Silbe (MIDI, NaN außerhalb der Zonen): der Ton, den das Original in dieser Silbe singt
-    (Oktave wie deine Stimme). Silben ohne erkannten Original-Ton: dein typischer Versatz zum Original wird
-    abgezogen und auf die Tonleiter gerundet. Gibt (Zielton je Frame, Infos) zurück."""
-    n = len(f0)
-    ziel = np.full(n, np.nan)
-    zm = zonen_maske_frames(n, zonen)
-    um = 69 + 12 * np.log2(np.maximum(f0, 1) / 440)
-    silben = [(s, e) for s, e in voiced_runs(voiced) if e - s >= 5 and zm[s:e].mean() > 0.5]
-    allowed = np.zeros(12, bool)
-    allowed[scale_pcs] = True
-    werte, treffer = [], 0
-    zuordnung = []
-    for s, e in silben:
-        un = float(np.median(um[s:e]))
-        best, best_ov = None, 0
-        for a, b, m in noten:
-            ov = min(e + 5, b) - max(s - 15, a)
-            if ov > best_ov:
-                best, best_ov = m, ov
-        if best is not None:
-            t = best - 12 * np.round((best - un) / 12)
-            zuordnung.append((s, e, un, t))
-            werte.append(un - t)
-            treffer += 1
-        else:
-            zuordnung.append((s, e, un, None))
-    versatz = float(np.median(werte)) if werte else 0.0
-    for s, e, un, t in zuordnung:
-        if t is None:
-            q = un - versatz
-            base = int(np.round(q))
-            t = min((c for c in range(base - 2, base + 3) if allowed[c % 12]), key=lambda c: abs(c - q))
-        ziel[s:e] = t
-    return ziel, (len(silben), treffer, versatz)
+def melodie_silben(f0, voiced, noten, zonen):
+    """Use only stable reference notes that overlap an actual sung passage."""
+    target = np.full(len(f0), np.nan)
+    in_hook = zonen_maske_frames(len(f0), zonen)
+    for start, stop, note in noten:
+        if stop - start >= 5:
+            target[start:stop] = note
+    target[~(in_hook & voiced)] = np.nan
+    for start, stop in voiced_runs(np.isfinite(target)):
+        if stop - start < 4:
+            target[start:stop] = np.nan
+    return target
 
 
 def brumm_entfernen(x, min_db=10.0):
@@ -985,7 +878,7 @@ def entrauschen_spektral(x, max_db=12.0):
     return y, float(snr)
 
 
-def klar_machen(x, zonen, luecke_db=-20, zwischen_db=-6):
+def klar_machen(x, zonen, luecke_db=-6, zwischen_db=-6):
     """Für gesungene Stellen ohne Zischlaute (z.B. "La La La"): in den Zonen alles, was kein Ton ist
     (Atem, Luft, Rauschen zwischen den Silben), absenken und in den Tönen das Rauschen zwischen den
     Obertönen (ab 1 kHz) leicht reduzieren. Macht nichts lauter."""
@@ -1022,7 +915,7 @@ def klar_machen(x, zonen, luecke_db=-20, zwischen_db=-6):
     # außerhalb der Zonen exakt das Original behalten
     w = zonen_maske(len(x), zonen, 0.03)
     out = (x * (1 - w) + y2 * w).astype(np.float32)
-    return out, float(np.mean(~v[zm]) * 100)
+    return out, float(np.mean(ton[zm] == 0) * 100)
 
 
 def zonen_maske(n, zonen, fade_s=0.06):
@@ -1388,7 +1281,6 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
 
             status("4/8  Tonhöhe erkennen + Autotune ...")
             f0, ap, voiced, hop_s = yin(user)
-            f0 = oktaven_reparieren(f0, voiced)
             fmt = 1.0
             if o["drake_stimmfarbe"] > 0:
                 alpha, c0, c1 = estimate_formant_factor(user, ref)
@@ -1403,10 +1295,7 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
             if tune:
                 ref_midi = None
                 if zonen_m:
-                    ref_midi, (n_sil, n_tr, vers) = melodie_silben(f0, voiced, noten, zonen_m, scale)
-                    if n_sil:
-                        status(f"      Melodie-Stellen: {n_sil} Silben, {n_tr} direkt auf den Original-Ton, "
-                               f"Rest auf die Tonleiter (dein Versatz {vers:+.1f} Halbtöne abgezogen)")
+                    ref_midi = melodie_silben(f0, voiced, noten, zonen_m)
                 if o["melodie_wie_original"]:
                     # nur klare, gesungene Stellen des Originals als Melodie verwenden
                     stable = rvoiced & (rap < 0.12)
@@ -1424,7 +1313,7 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
                         status(f"      Autotune-Geschwindigkeit für diese Spur: {tempo:.0f} ms")
                     elif o["automatisch"] and np.min(tempo) < 15:
                         rs = rap_stellen(voiced, hop_s) & ~zonen_maske_frames(len(voiced), o.get("_hooks", []), hop_s)
-                        if rs.sum() > 100:  # Rap weicher nachziehen, sonst klingt er abgehackt
+                        if rs.any():  # Rap weicher nachziehen, sonst klingt er abgehackt
                             tempo = np.where(rs, np.maximum(tempo, 15.0), tempo)
                             status(f"      Regel Rap: {rs.sum() * hop_s:.0f} s gerappt erkannt -> dort weicher (15 ms)")
                     ratios, corr, melody = autotune_ratios(f0, voiced, hop_s, scale, o["autotune_staerke"],
@@ -1502,7 +1391,7 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
             status("      Klang Abschnitt für Abschnitt ans Original angeglichen")
         if zonen_m and o["melodie_klar"]:
             dry, anteil = klar_machen(dry, zonen_m)
-            status(f"      Melodie-Stellen klar gemacht: Atem/Rauschen zwischen den Silben -20 dB "
+            status(f"      Melodie-Stellen: leise Pausen bis zu 6 dB abgesenkt "
                    f"({anteil:.0f}% der Zeit), Obertöne betont")
         if ballern and not o["ballern_fett"] and o["ballern_hell_max"] is not None:
             for z in ballern:  # nicht heller als erlaubt (sonst klingt die Verzerrung blechern)
