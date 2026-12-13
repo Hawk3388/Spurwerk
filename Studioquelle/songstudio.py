@@ -13,6 +13,8 @@ import sounddevice as sd
 
 from mischpult import Asset, Clip, KEYS, Mixer, RATE, ROLES, Track, chroma, from_file, load_project, save_project
 from autoexport import export_mix
+from einstellungen import Settings, export_types
+import updates
 from transport import Transport, devices, output_audio
 from audacity_import import load_audacity
 
@@ -86,6 +88,7 @@ class Studio(Arrangement):
     def bind(self):
         actions = {"<Control-s>": self.save, "<Control-Shift-S>": lambda: self.save(as_new=True),
                    "<Control-o>": self.open_project, "<Control-n>": self.new,
+                   "<Control-comma>": self.settings,
                    "<Control-z>": self.undo, "<Control-y>": self.redo,
                    "<Control-Shift-Z>": self.redo, "<space>": self.play,
                    "<Home>": lambda: self.jump(0), "<End>": lambda: self.jump(self.duration()),
@@ -174,6 +177,7 @@ class Studio(Arrangement):
         sidehead.pack(fill="x")
         tk.Label(sidehead,image=icon("sliders","accent"),bg=PAPER).pack(side="left",padx=(0,9))
         label(sidehead,"Spurkanal",13,INK,True).pack(side="left")
+        button(sidehead,"Einstellungen",self.settings,FIELD,LIGHT).pack(side="right")
         rule(sidebar).pack(fill="x")
         self.side_view=tk.Canvas(sidebar,bg=PAPER,bd=0,highlightthickness=0)
         side_scroll=ttk.Scrollbar(sidebar,command=self.side_view.yview)
@@ -240,6 +244,11 @@ class Studio(Arrangement):
         for key,direction in (("Left",-1),("Right",1)):
             self.board.bind("<"+key+">",lambda e,d=direction:self.nudge(d,False))
             self.board.bind("<Shift-"+key+">",lambda e,d=direction:self.nudge(d,True))
+
+    def settings(self):
+        if self.editable():
+            self.stop()
+            Settings(self)
 
     def add_empty_track(self, channels):
         if not self.editable():
@@ -516,9 +525,10 @@ class Studio(Arrangement):
         if all(t.role=="Melodievorlage" for t in self.tracks):
             self.info("Für den Export eine Musik- oder Gesangsspur hinzufügen.")
             return
+        formats = export_types()
         path = filedialog.asksaveasfilename(parent=self.root, title="Mix exportieren", initialdir=self.last_folder,
                    initialfile=self.project_name(),
-                   filetypes=[("WAV · 24 Bit", "*.wav"), ("MP3", "*.mp3")], defaultextension=".wav")
+                   filetypes=formats, defaultextension=formats[0][1][1:])
         if path:
             tracks, cached = self.tracks, self.mix if self.rev == self.mix_rev else None
             def progress(message):
@@ -1074,13 +1084,19 @@ class Studio(Arrangement):
                 tint=("#82c7a6" if i<12 else ACCENT if i<15 else "#f37873") if i<level else "#363e47"
                 self.meter.create_rectangle(6*i,2+ch*8,6*i+4,7+ch*8,fill=tint,outline="")
 
-    def close(self):
+    def close(self, update=None):
         if self.busy:
             self.info("Der Dateivorgang wird abgeschlossen. Danach kannst du schließen.")
             return
         if self.transport.mode=="record":
             self.stop()
         def finish():
+            if update is not None:
+                try:
+                    updates.install(update)
+                except (OSError, ValueError) as exc:
+                    self.error(updates.error_message(exc))
+                    return
             self.closed=True
             self.executor.shutdown(wait=False,cancel_futures=True)
             self.root.destroy()
@@ -1088,6 +1104,7 @@ class Studio(Arrangement):
 
 
 def main():
+    updates.remove_installed_setup()
     root=tk.Tk()
     app=Studio(root)
     if len(sys.argv)>1:

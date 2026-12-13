@@ -1,6 +1,9 @@
 SPURWERK
 
-Lade Spurwerk.exe aus dem GitHub-Release herunter und starte sie per Doppelklick.
+Starte Spurwerk-Setup.exe und folge dem Installationsassistenten. Danach findest du Spurwerk im Startmenü. Die portable Ausgabe lässt sich direkt über Spurwerk.exe starten.
+
+Einstellungen und Updates
+Öffne „Einstellungen“ neben „Spurkanal“ oder mit Strg+Komma. Hier wählst du WAV oder MP3 als Standardformat und kannst über „Nach Updates suchen“ die neueste Version abrufen. Mit „Update installieren“ lädst du das geprüfte Setup. Speichere offene Änderungen, wenn Spurwerk danach fragt. Nach dem Update startet die installierte Version automatisch.
 
 Dein erster Mix
 1. Öffne eine Audiodatei wie MP3 oder WAV oben über „Instrumental laden“. Für ein bestehendes Audacity- oder Spurwerk-Projekt wähle „Projekt öffnen“ (Strg+O).

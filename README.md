@@ -4,7 +4,9 @@ Spurwerk ist ein Mehrspur-Editor für Windows. Du kannst Mikrofon oder Keyboard 
 
 ## Download
 
-Lade **Spurwerk.exe** für Windows x64 herunter und starte sie per Doppelklick. Python, FFmpeg und die Audio-Laufzeit sind im Download enthalten. [Aktuelles Release](https://github.com/Hawk3388/Spurwerk/releases/latest)
+Lade **Spurwerk-Setup.exe** für Windows x64 herunter. Der Installer richtet Spurwerk für dein Windows-Konto ein und legt auf Wunsch eine Desktop-Verknüpfung an. Als portable Ausgabe steht **Spurwerk.exe** bereit. Beide enthalten Python, FFmpeg und die Audio-Laufzeit. [Windows-Installer](https://github.com/Hawk3388/Spurwerk/releases/latest/download/Spurwerk-Setup.exe) · [Alle Downloads](https://github.com/Hawk3388/Spurwerk/releases/latest)
+
+Öffne **Einstellungen** neben dem Spurkanal oder mit **Strg+,**. Über **Nach Updates suchen** prüfst du die aktuelle stabile GitHub-Version. **Update installieren** lädt das Setup, vergleicht Größe und SHA-256-Prüfsumme und startet Spurwerk nach der Installation neu. Bei offenen Änderungen kannst du vorher speichern oder abbrechen. Auch aus der portablen Ausgabe startet das Update eine Installation für dein Windows-Konto.
 
 Über **Projekt öffnen** (Strg+O) lädst du Audacity-Projekte (`.aup4`, `.aup3`, `.aup`) oder eigene `.songstudio`-Projekte. **Instrumental laden** fügt eine Audiodatei als Beat hinzu. Beim Exportieren als WAV oder MP3 verarbeitet Spurwerk die erkannten Gesangstakes. [Schnellstart und Tastenkürzel](Schnellstart.txt)
 
@@ -26,5 +28,7 @@ py -3.12 -m venv .venv
 ```
 
 Für den Build wähle eine statische Windows-x64-Distribution von FFmpeg mit `bin/ffmpeg.exe` und `LICENSE` im angegebenen Ordner. Das Ergebnis liegt unter `Studioquelle/build/dist/Spurwerk.exe`. [FFmpeg für Windows](https://www.gyan.dev/ffmpeg/builds/)
+
+Mit dem zusätzlichen Parameter `-Installer` baut das Skript auch `Spurwerk-Setup.exe` mit Inno Setup 6. Für ein Release die Versionsnummer in `Studioquelle/version.py` setzen und beide Dateien unter dem Tag `vX.Y.Z` veröffentlichen. Die Updateprüfung verwendet das neueste stabile Release mit diesem Setup-Dateinamen.
 
 Für die Tonhöhenkorrektur nach Tonart verwendet Spurwerk x42-Autotune. [Lizenz](Studioquelle/x42/COPYING) · [Zugehöriger Quellstand](https://github.com/x42/fat1.lv2/tree/96b3da42673b8bb270e49acc6727ee7f9d53a20d)
