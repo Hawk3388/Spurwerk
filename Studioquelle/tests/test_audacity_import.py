@@ -15,12 +15,14 @@ from audacity_import import load_audacity, stretch_audio
 from mischpult import RATE, load_project, save_project
 
 
-def small_aup3(path):
-    root = ET.Element("project")
+def small_project(path):
+    root = ET.Element("project", time_signature_tempo="160")
     for channel, block in ((0,1),(1,2)):
         lane = ET.SubElement(root,"wavetrack",name="Stimme",rate=str(RATE),linked=str(3 if channel==0 else 0),
                              channel=str(channel),mute="0",solo="1",gain="0.5")
         clip = ET.SubElement(lane,"waveclip",offset="1",name="Refrain",trimLeft=str(1/RATE))
+        if path.suffix.lower() == ".aup4":
+            clip.attrib.update(rawAudioTempo="120", clipTempo="120", clipStretchToMatchTempo="0")
         sequence = ET.SubElement(clip,"sequence",numsamples="5")
         ET.SubElement(sequence,"waveblock",start="0",blockid=str(block))
         ET.SubElement(sequence,"waveblock",start="3",blockid="-2")
@@ -54,7 +56,7 @@ class ImportTests(unittest.TestCase):
     def test_channels_trim_silence_and_native_roundtrip(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder)/"Musik.aup3"
-            small_aup3(path)
+            small_project(path)
             original = path.read_bytes()
             tracks,notes = load_audacity(path)
             self.assertFalse(notes)
@@ -69,6 +71,19 @@ class ImportTests(unittest.TestCase):
             np.testing.assert_array_equal(track.clip,[[.25,-.5],[-.25,.5],[0,0],[0,0]])
             self.assertEqual(path.read_bytes(),original)
             self.assertEqual(set(Path(folder).iterdir()),{path,native})
+
+    def test_aup4_stereo_clip_has_independent_tempo(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"Köln & München.AUP4"
+            small_project(path)
+            original = path.read_bytes()
+            tracks, notes = load_audacity(path)
+            self.assertFalse(notes)
+            track, = tracks
+            self.assertEqual((track.channels, track.offset, track.length), (2, RATE+1, 4))
+            np.testing.assert_array_equal(track.clip, [[.25,-.5],[-.25,.5],[0,0],[0,0]])
+            self.assertEqual(path.read_bytes(), original)
+            self.assertEqual(list(path.parent.iterdir()), [path])
 
     def test_legacy_and_missing_audio(self):
         with tempfile.TemporaryDirectory() as folder:

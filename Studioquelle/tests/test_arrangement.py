@@ -1,5 +1,6 @@
 """Mausgesten und Transport über die Studio-Oberfläche, mit simuliertem Audiogerät."""
 import sys
+import tempfile
 import tkinter as tk
 import unittest
 from pathlib import Path
@@ -12,6 +13,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from arrangement import CLIP_INSET, ROW, RULER
 from mischpult import Asset, RATE, Track
 from songstudio import Studio
+from test_audacity_import import small_project
 
 
 class ArrangementTests(unittest.TestCase):
@@ -48,6 +50,32 @@ class ArrangementTests(unittest.TestCase):
     def mouse(self, sequence, x, row=0):
         type(self).event_time += 600
         self.studio.board.event_generate(sequence,x=round(x),y=RULER+row*ROW+45,time=self.event_time)
+
+    def test_project_button_opens_aup4_and_empty_canvas_has_no_overlay(self):
+        app = self.studio
+        app.reset_project([], None)
+        self.root.update_idletasks()
+        self.assertNotIn("window", [app.board.type(i) for i in app.board.find_all()])
+        buttons = {w.cget("text").strip(): w for w in app.project_label.master.winfo_children()
+                   if w.winfo_class() == "TButton"}
+        with patch("songstudio.filedialog.askopenfilenames", return_value=()) as pick:
+            buttons["Instrumental laden"].invoke()
+            self.assertEqual(pick.call_args.kwargs["title"], "Instrumental laden")
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"Gesang.aup4"
+            small_project(path)
+            with patch("songstudio.filedialog.askopenfilename", return_value=str(path)) as choose:
+                buttons["Projekt öffnen"].invoke()
+                filters = choose.call_args.kwargs["filetypes"]
+                self.assertIn("*.aup4", filters[0][1].split())
+                self.assertIn("*.aup4", filters[1][1].split())
+            app.executor.submit(lambda: None).result(timeout=10)
+            while not app.results.empty():
+                callback, result = app.results.get()
+                callback(result)
+            self.assertEqual(app.project_name(), "Gesang")
+            self.assertEqual(app.tracks[0].channels, 2)
+            self.assertIsNone(app.path)
 
     def test_snap_at_other_tracks_and_solid_selection(self):
         app, canvas = self.studio,self.studio.board

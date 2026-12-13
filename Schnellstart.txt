@@ -3,7 +3,7 @@ SPURWERK
 Lade Spurwerk.exe aus dem GitHub-Release herunter und starte sie per Doppelklick.
 
 Dein erster Mix
-1. Klicke auf „Instrumental laden“ und öffne den Beat, zum Beispiel als MP3 oder WAV.
+1. Öffne eine Audiodatei wie MP3 oder WAV oben über „Instrumental laden“. Für ein bestehendes Audacity- oder Spurwerk-Projekt wähle „Projekt öffnen“ (Strg+O).
 2. Lade über „Spur hinzufügen → Gesang“ deine einzelne Stimme. Du kannst sie auch direkt aufnehmen.
 3. Wähle die Gesangsspur und starte die Wiedergabe. Klicke rechts auf „Natürlich“, „Pop“ oder „Hart“. Die Einstellung wirkt nur auf diese Spur. „Original anhören“ schaltet alle Stimmeffekte für den direkten Vergleich um.
 4. Über „Speichern“ behältst du die Originalaufnahmen und alle Einstellungen in einer .songstudio-Datei. „Exportieren“ erzeugt die fertige WAV- oder MP3-Datei.
@@ -34,10 +34,10 @@ Strg+A markiert alle Spuren und die gesamte Projektlänge. Strg+Z macht eine Bea
 Speichere mit Strg+S. Strg+Umschalt+S speichert eine weitere Projektdatei.
 
 Audacity-Projekte öffnen
-Für den fertigen Song genügen „Öffnen“ und „Exportieren“. Beim Audacity-Import erkennt Spurwerk Gesangstakes, auch Mono-Aufnahmen wie „Audio 1“. Bei Dub-Projekten mit zusammengehörigen Spuren „(Instrumental)“ und „(Vocals)“ dient die Originalstimme als stumme Melodievorlage für die eigenen Takes. Oben im Gesangskanal zeigt „Automix beim Export“ die Zuordnung an.
+Für den fertigen Song genügen „Projekt öffnen“ und „Exportieren“. Beim Audacity-Import erkennt Spurwerk Gesangstakes, auch Mono-Aufnahmen wie „Audio 1“. Bei Dub-Projekten mit zusammengehörigen Spuren „(Instrumental)“ und „(Vocals)“ dient die Originalstimme als stumme Melodievorlage für die eigenen Takes. Oben im Gesangskanal zeigt „Automix beim Export“ die Zuordnung an.
 Beim Export mit Begleitung und Vorlage analysiert der Automix die Tonart, die Stimmung und den Klang des Originals. Es korrigiert jeden Take einzeln und mischt die Stimmen zur Musik. Die Vorschau spielt die aktuellen Spureinstellungen. Ohne separate Vorlage verwendet der Export die Tonhöhenkorrektur des Editors. Ein fertiger Stereomix ohne separate Gesangsspur wird als Mix exportiert.
 Falls eine Spur anders zugeordnet werden soll, wähle im Spurkanal unter „···“ den Spurtyp. „Automix beim Export“ lässt sich pro Gesangsspur umschalten. Wer eigene Klangeinstellungen wählt, exportiert diese Spur mit den gewählten Einstellungen. Beim Speichern als .songstudio bleibt die Zuordnung erhalten.
-Wähle unter „Öffnen“ (Strg+O) die .aup3-Datei aus. Spurwerk lädt den in Audacity gespeicherten Stand mit seinen Audiospuren, Clipnamen, Positionen, Schnitten und Stereokanälen. Mit Strg+S speicherst du deine Bearbeitung als eigene .songstudio-Datei.
+Wähle unter „Projekt öffnen“ (Strg+O) die .aup4-Datei aus Audacity 4 oder eine .aup3-Datei aus Audacity 3 aus. Spurwerk lädt den in Audacity gespeicherten Stand mit seinen Audiospuren, Clipnamen, Positionen, Schnitten und Stereokanälen. Mit Strg+S speicherst du deine Bearbeitung als eigene .songstudio-Datei.
 Bei älteren .aup-Projekten muss der zugehörige _data-Ordner neben der Projektdatei liegen. Enthält das Projekt Verweise auf externe Medien, öffne es zuerst in Audacity und speichere es dort als eigenständige .aup3-Datei.
 Tempo- und Tonhöhenänderungen an Clips sowie das Panorama werden beim Import ins Audio eingerechnet. Audacity-Echtzeiteffekte, Lautstärkehüllkurven, Text-, MIDI- und Zeitspuren bleiben im Originalprojekt. Für den Klang einer bestimmten Effektkette kannst du die bearbeitete Spur aus Audacity als WAV exportieren.
 

@@ -16,7 +16,6 @@ SYMBOLS = "wave new open save export plus down undo redo play pause stop record 
 class Artwork:
     def __init__(self,root):
         folder=Path(__file__).parent/"medien"
-        self.cover=tk.PhotoImage(master=root,file=folder/"session.png")
         atlas=tk.PhotoImage(master=root,file=folder/"symbole.png")
         self.symbols={}
         for i,name in enumerate(SYMBOLS):

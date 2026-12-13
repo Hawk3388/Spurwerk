@@ -6,7 +6,7 @@ Spurwerk ist ein Mehrspur-Editor für Windows. Du kannst Mikrofon oder Keyboard 
 
 Lade **Spurwerk.exe** für Windows x64 herunter und starte sie per Doppelklick. Python, FFmpeg und die Audio-Laufzeit sind im Download enthalten. [Aktuelles Release](https://github.com/Hawk3388/Spurwerk/releases/latest)
 
-Öffne ein Audacity-Projekt mit **Strg+O**. Beim Exportieren als WAV oder MP3 verarbeitet Spurwerk die erkannten Gesangstakes. Eigene Projekte kannst du weiterhin im Format `.songstudio` speichern. [Schnellstart und Tastenkürzel](Schnellstart.txt)
+Über **Projekt öffnen** (Strg+O) lädst du Audacity-Projekte (`.aup4`, `.aup3`, `.aup`) oder eigene `.songstudio`-Projekte. **Instrumental laden** fügt eine Audiodatei als Beat hinzu. Beim Exportieren als WAV oder MP3 verarbeitet Spurwerk die erkannten Gesangstakes. [Schnellstart und Tastenkürzel](Schnellstart.txt)
 
 ## Aus dem Quellcode starten
 

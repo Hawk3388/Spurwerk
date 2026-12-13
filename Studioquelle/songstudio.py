@@ -23,7 +23,13 @@ from oberflaeche import (BG, PAPER, INK, SOFT, DARK, GRID, LIGHT, ACCENT, SUB, F
                         EDGE, COLORS, ROLE_ICON, Artwork, style, button, label, rule, toggle, dark_titlebar)
 AUDIO = [("Audiodateien", "*.wav *.mp3 *.flac *.ogg *.aif *.aiff *.opus"), ("Alle Dateien", "*.*")]
 PROJECT = [("Spurwerk-Projekt", "*.songstudio")]
-OPEN_PROJECT = [("Audioprojekte", "*.songstudio *.aup3 *.aup"), ("Audacity-Projekt", "*.aup3 *.aup"), *PROJECT]
+AUDACITY_SUFFIXES = (".aup4", ".aup3", ".aup")
+PROJECT_SUFFIXES = (".songstudio", *AUDACITY_SUFFIXES)
+OPEN_PROJECT = [
+    ("Alle Projekte", " ".join("*" + ext for ext in PROJECT_SUFFIXES)),
+    ("Audacity-Projekt", " ".join("*" + ext for ext in AUDACITY_SUFFIXES)),
+    *PROJECT,
+]
 
 
 def clock(frame):
@@ -129,11 +135,13 @@ class Studio(Arrangement):
         brand.pack(side="left")
         label(top,"Spurwerk",17,INK,True).pack(side="left",padx=(10,18))
         rule(top,True).pack(side="left",fill="y",pady=4)
-        self.project_label=label(top,"",11,SOFT)
-        self.project_label.pack(side="left",padx=16)
         button(top,"  Exportieren",self.export_dialog,ACCENT,BG,icon("export","dark")).pack(side="right",padx=(12,0))
-        for text,fn,symbol in (("Speichern",self.save,"save"),("Öffnen",self.open_project,"open"),("Neu",self.new,"new")):
+        for text,fn,symbol in (("Speichern",self.save,"save"),
+                               ("Instrumental laden",lambda:self.import_audio("Beat"),"beat"),
+                               ("Projekt öffnen",self.open_project,"open"),("Neu",self.new,"new")):
             button(top,"  "+text,fn,BG,LIGHT,icon(symbol,"muted")).pack(side="right",padx=1)
+        self.project_label=label(top,"",11,SOFT)
+        self.project_label.pack(side="left",padx=16,fill="x",expand=True)
         rule(r).pack(fill="x")
         self.status=label(r,"Bereit",9,SOFT,bg=BG)
         self.status.pack(side="bottom",fill="x",padx=22,pady=(5,7))
@@ -232,22 +240,6 @@ class Studio(Arrangement):
         for key,direction in (("Left",-1),("Right",1)):
             self.board.bind("<"+key+">",lambda e,d=direction:self.nudge(d,False))
             self.board.bind("<Shift-"+key+">",lambda e,d=direction:self.nudge(d,True))
-        # The empty arrangement has the same import and recording actions as an active session.
-        self.welcome=tk.Frame(self.board,bg=PAPER,padx=16,pady=16,highlightthickness=1,highlightbackground=EDGE)
-        tk.Label(self.welcome,image=self.art.cover,bg=PAPER,bd=0).pack(side="left")
-        panel=tk.Frame(self.welcome,bg=PAPER,padx=20)
-        panel.pack(side="left")
-        label(panel,"Erste Spur hinzufügen",18,INK,True).pack(anchor="w")
-        line=label(panel,"Lade dein Instrumental oder starte mit einer eigenen Aufnahme.",10,SOFT)
-        line.config(wraplength=235,justify="left")
-        line.pack(anchor="w",pady=(5,14))
-        button(panel,"  Instrumental laden",lambda:self.import_audio("Beat"),ACCENT,BG,icon("open","dark")).pack(anchor="w")
-        button(panel,"  Aufnahme starten",self.record_dialog,PAPER,INK,icon("mic","muted")).pack(anchor="w",pady=(4,0))
-        def bind_context(widget):
-            widget.bind("<Button-3>",self.context_menu)
-            for child in widget.winfo_children():
-                bind_context(child)
-        bind_context(self.welcome)
 
     def add_empty_track(self, channels):
         if not self.editable():
@@ -452,11 +444,17 @@ class Studio(Arrangement):
             return
         path = filedialog.askopenfilename(parent=self.root, title="Projekt öffnen", filetypes=OPEN_PROJECT, initialdir=self.last_folder)
         if path:
+            self.open_file(path)
+
+    def open_file(self, path):
+        if Path(path).suffix.lower() in PROJECT_SUFFIXES:
             self.choose_dirty(lambda: self.open_path(path))
+        else:
+            self.import_paths([path], "Beat")
 
     def open_path(self, path):
         self.last_folder = str(Path(path).parent)
-        if Path(path).suffix.lower() in (".aup3",".aup"):
+        if Path(path).suffix.lower() in AUDACITY_SUFFIXES:
             def imported(result):
                 tracks,notes = result
                 self.reset_project(tracks,None,Path(path).stem)
@@ -494,8 +492,14 @@ class Studio(Arrangement):
     def import_audio(self, role):
         if not self.editable():
             return
-        paths = filedialog.askopenfilenames(parent=self.root, title=role + " importieren", filetypes=AUDIO, initialdir=self.last_folder)
-        if paths:
+        title = "Instrumental laden" if role == "Beat" else role + " importieren"
+        paths = filedialog.askopenfilenames(parent=self.root, title=title, filetypes=AUDIO, initialdir=self.last_folder)
+        if any(Path(p).suffix.lower() in PROJECT_SUFFIXES for p in paths):
+            if len(paths) == 1:
+                self.open_file(paths[0])
+            else:
+                self.info("Bitte öffne ein Projekt einzeln über „Projekt öffnen“.")
+        elif paths:
             self.import_paths(paths, role)
 
     def import_paths(self, paths, role):
@@ -665,7 +669,8 @@ class Studio(Arrangement):
             c.create_line(0,y,width,y,fill="#2a3038")
         c.create_line(left,0,left,height,fill=EDGE)
         if not self.tracks:
-            c.create_window(width/2,RULER+(height-RULER)*.46,window=self.welcome)
+            c.create_text((left+width)/2,(RULER+height)/2,text="Rechtsklick für eine neue Spur",
+                          fill=SOFT,font=("Segoe UI",10))
         for i,t in enumerate(self.tracks):
             y,bottom=self.row_tops[i:i+2]
             color=COLORS[t.role]
@@ -1086,11 +1091,7 @@ def main():
     root=tk.Tk()
     app=Studio(root)
     if len(sys.argv)>1:
-        path=Path(sys.argv[1])
-        if path.suffix.lower() in (".songstudio",".aup3",".aup"):
-            root.after_idle(lambda: app.open_path(str(path)))
-        else:
-            root.after_idle(lambda: app.import_paths([str(path)], "Beat"))
+        root.after_idle(lambda: app.open_file(sys.argv[1]))
     root.mainloop()
 
 

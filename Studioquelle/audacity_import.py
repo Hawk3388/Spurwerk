@@ -96,7 +96,7 @@ def block_plan(sequence):
         elif len(block)==1 and block[0].tag == "silentblockfile":
             source = -length
         else:
-            raise ValueError("Dieses Projekt verweist auf externe Audiodateien. Bitte zuerst in Audacity als eigenständiges AUP3-Projekt speichern.")
+            raise ValueError("Dieses Projekt verweist auf externe Audiodateien. Bitte zuerst in Audacity als eigenständiges Projekt speichern.")
         parts.append((source,length))
     return tuple(parts)
 
@@ -213,7 +213,9 @@ def make_clip(group,rate,levels,tempo,assets,read_block):
     if not count:
         return None
     raw_tempo = float(node.get("rawAudioTempo",0))
-    ratio = float(node.get("clipStretchRatio",1)) * (raw_tempo/tempo if raw_tempo and tempo else 1)
+    # Audacity 4 can keep a clip at its own tempo when the project tempo changes.
+    clip_tempo = float(node.get("clipTempo", tempo if int(node.get("clipStretchToMatchTempo", 1)) else 0))
+    ratio = float(node.get("clipStretchRatio",1)) * (raw_tempo/clip_tempo if raw_tempo and clip_tempo else 1)
     cents = int(node.get("centShift",0))
     if not math.isfinite(ratio) or ratio<=0 or abs(cents)>4800:
         raise ValueError("Ungültige Tempo- oder Tonhöhendaten im Clip.")
@@ -320,7 +322,7 @@ def import_tracks(project, read_block):
         lane = Track(empty,name,role,0,channels=len(layouts),gain=db,mute=(gain==0 or bool(int(left.get("mute",0)))),solo=bool(int(left.get("solo",0))),
                      tune=False,clarity=False,balance=False)
         tracks.append(lane.with_clips(c for c in clips if c.stop>c.start))
-    if not tracks:
+    if not tracks and any(child.tag not in ("tags", "effects") for child in project):
         raise ValueError("Das Audacity-Projekt enthält keine Audiospuren.")
     first = min((c.offset for t in tracks for c in t.clips),default=0)
     if first < 0:
@@ -353,5 +355,9 @@ def load_audacity(path):
         if not live and (stamp!=path.stat().st_mtime_ns or wal.exists() and wal.stat().st_size):
             raise ValueError("Audacity hat das Projekt während des Lesens geändert. Bitte nach dem Speichern erneut öffnen.")
         return result
-    except (sqlite3.Error, ET.ParseError, KeyError, IndexError, TypeError, struct.error, UnicodeError) as exc:
+    except sqlite3.DatabaseError as exc:
+        if getattr(exc, "sqlite_errorcode", None) in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
+            raise ValueError("Die Audacity-Projektdatei ist beschädigt oder unvollständig. Bitte öffne eine intakte Kopie oder speichere das Projekt in Audacity erneut.") from exc
+        raise ValueError(f"Die Audacity-Projektdaten konnten nicht gelesen werden. {exc}") from exc
+    except (ET.ParseError, KeyError, IndexError, TypeError, struct.error, UnicodeError) as exc:
         raise ValueError("Die Audacity-Projektstruktur ist unvollständig oder wird nicht unterstützt.") from exc
