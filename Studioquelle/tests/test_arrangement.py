@@ -63,7 +63,7 @@ class ArrangementTests(unittest.TestCase):
             self.assertEqual(pick.call_args.kwargs["title"], "Instrumental laden")
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder)/"Gesang.aup4"
-            small_project(path)
+            small_project(path, thumbnail=b"\x89PNG\r\n\x1a\n\x00\x10\xff")
             with patch("songstudio.filedialog.askopenfilename", return_value=str(path)) as choose:
                 buttons["Projekt öffnen"].invoke()
                 filters = choose.call_args.kwargs["filetypes"]

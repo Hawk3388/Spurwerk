@@ -19,7 +19,10 @@ from mischpult import Asset, Clip, RATE, Track, resample
 
 def decode_catalog(dictionary, document):
     """Read Audacity's typed binary XML, including nested name dictionaries."""
+    if not isinstance(dictionary, (bytes, bytearray)) or not isinstance(document, (bytes, bytearray)):
+        raise ValueError("Im Audacity-Projekt fehlt der gespeicherte Projektkatalog.")
     stream = io.BytesIO(dictionary + document)
+    end = len(dictionary) + len(document)
     names, scopes, elements = {}, [], []
     root = None
     encoding = None
@@ -27,31 +30,48 @@ def decode_catalog(dictionary, document):
 
     def read(n):
         if n < 0:
-            raise ValueError("Negative Feldlänge")
+            raise ValueError("Negative Feldlänge im Audacity-Projektkatalog.")
         data = stream.read(n)
         if len(data) != n:
-            raise ValueError("Unvollständiges Feld")
+            raise ValueError("Der Audacity-Projektkatalog ist unvollständig. Bitte prüfe die Dateikopie.")
         return data
 
     def number(fmt):
         return struct.unpack("<"+fmt,read(struct.calcsize("<"+fmt)))[0]
 
+    def skip_payload():
+        length = number("i")
+        if length < 0 or length > end - stream.tell():
+            raise ValueError("Ungültige Feldlänge im Audacity-Projektkatalog.")
+        stream.seek(length, io.SEEK_CUR)
+
+    def string(length):
+        if encoding is None:
+            raise ValueError("Im Audacity-Projekt fehlt die Zeichenkodierung.")
+        return read(length).decode(encoding)
+
     while token := stream.read(1):
         kind = token[0]
         if kind == 0:
-            encoding = {1:"utf-8",2:"utf-16-le",4:"utf-32-le"}[number("B")]
+            encoding = {1:"utf-8",2:"utf-16-le",4:"utf-32-le"}.get(number("B"))
+            if encoding is None:
+                raise ValueError("Unbekannte Zeichenkodierung im Audacity-Projekt.")
         elif kind == 15:
             key = number("H")
-            names[key] = read(number("H")).decode(encoding)
+            names[key] = string(number("H"))
         elif kind == 13:
-            scopes.append(names)
+            scopes.append((names, encoding))
             names = {}
         elif kind == 14:
-            names = scopes.pop()
+            if not scopes:
+                raise ValueError("Ungültiges Wörterbuchende im Audacity-Projekt.")
+            names, encoding = scopes.pop()
         elif kind in (11,12):
-            read(number("i"))  # XML preamble and text, outside the audio attributes
-        elif kind in (1,2,3) or kind in numbers:
-            name = names[number("H")]
+            skip_payload()  # XML preamble and text, outside the audio attributes
+        elif kind in (1,2,3,16) or kind in numbers:
+            name = names.get(number("H"))
+            if name is None or (kind != 1 and not elements):
+                raise ValueError("Ungültiger Feldverweis im Audacity-Projektkatalog.")
             if kind == 1:
                 node = ET.Element(name)
                 if elements:
@@ -65,13 +85,18 @@ def decode_catalog(dictionary, document):
                 if elements.pop().tag != name:
                     raise ValueError("Ungültiges Elementende")
             elif kind == 3:
-                elements[-1].set(name,read(number("i")).decode(encoding))
+                elements[-1].set(name,string(number("i")))
+            elif kind == 16:
+                # Audacity 4 FT_Blob (e.g. thumbnail/data) is binary metadata.
+                # Audio samples live separately in the sampleblocks table.
+                skip_payload()
             else:
                 elements[-1].set(name,str(number(numbers[kind])))
                 if kind in (9,10):
                     read(4)  # stored display precision
         else:
-            raise ValueError(f"Unbekannter Katalogeintrag {kind}")
+            raise ValueError(f"Unbekannter Katalogeintrag {kind} an Byte {stream.tell()-1}. "
+                             "Bitte prüfe, ob die Datei vollständig und Spurwerk aktuell ist.")
     if elements or scopes or root is None or root.tag != "project":
         raise ValueError("Unvollständiger Projektkatalog")
     return root
@@ -111,9 +136,9 @@ def database_block(db, source, length):
     if row[0] not in formats:
         raise ValueError(f"Unbekanntes Audacity-Sampleformat {row[0]}.")
     dtype,scale = formats[row[0]]
+    if not isinstance(row[1], bytes) or len(row[1]) != length * np.dtype(dtype).itemsize:
+        raise ValueError(f"Audioblock {source} ist unvollständig oder hat eine unerwartete Länge. Bitte prüfe die Dateikopie.")
     samples = np.frombuffer(row[1],dtype=dtype)
-    if len(samples) != length:
-        raise ValueError(f"Audioblock {source} hat eine unerwartete Länge.")
     return samples if scale==1 else samples.astype("float32") / np.float32(scale)
 
 
@@ -322,7 +347,7 @@ def import_tracks(project, read_block):
         lane = Track(empty,name,role,0,channels=len(layouts),gain=db,mute=(gain==0 or bool(int(left.get("mute",0)))),solo=bool(int(left.get("solo",0))),
                      tune=False,clarity=False,balance=False)
         tracks.append(lane.with_clips(c for c in clips if c.stop>c.start))
-    if not tracks and any(child.tag not in ("tags", "effects") for child in project):
+    if not tracks and any(child.tag not in ("tags", "effects", "thumbnail") for child in project):
         raise ValueError("Das Audacity-Projekt enthält keine Audiospuren.")
     first = min((c.offset for t in tracks for c in t.clips),default=0)
     if first < 0:
@@ -356,8 +381,12 @@ def load_audacity(path):
             raise ValueError("Audacity hat das Projekt während des Lesens geändert. Bitte nach dem Speichern erneut öffnen.")
         return result
     except sqlite3.DatabaseError as exc:
+        if "no such table: project" in str(exc):
+            raise ValueError("Die Datei enthält keinen Audacity-Projektkatalog. Bitte öffne eine vollständige .aup4- oder .aup3-Datei.") from exc
+        if "no such table: sampleblocks" in str(exc):
+            raise ValueError("In der Audacity-Datei fehlen die Audioblöcke. Bitte kopiere das vollständige Projekt erneut.") from exc
         if getattr(exc, "sqlite_errorcode", None) in (sqlite3.SQLITE_CORRUPT, sqlite3.SQLITE_NOTADB):
             raise ValueError("Die Audacity-Projektdatei ist beschädigt oder unvollständig. Bitte öffne eine intakte Kopie oder speichere das Projekt in Audacity erneut.") from exc
         raise ValueError(f"Die Audacity-Projektdaten konnten nicht gelesen werden. {exc}") from exc
-    except (ET.ParseError, KeyError, IndexError, TypeError, struct.error, UnicodeError) as exc:
+    except (ET.ParseError, KeyError, IndexError, TypeError, struct.error, UnicodeError, OverflowError) as exc:
         raise ValueError("Die Audacity-Projektstruktur ist unvollständig oder wird nicht unterstützt.") from exc

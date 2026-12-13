@@ -5,18 +5,21 @@ import struct
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 import xml.etree.ElementTree as ET
 
 import numpy as np
 import soundfile as sf
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from audacity_import import load_audacity, stretch_audio
+from audacity_import import decode_catalog, import_tracks, load_audacity, stretch_audio
 from mischpult import RATE, load_project, save_project
 
 
-def small_project(path):
+def small_project(path, thumbnail=None):
     root = ET.Element("project", time_signature_tempo="160")
+    if thumbnail is not None:
+        ET.SubElement(root, "thumbnail", data="")
     for channel, block in ((0,1),(1,2)):
         lane = ET.SubElement(root,"wavetrack",name="Stimme",rate=str(RATE),linked=str(3 if channel==0 else 0),
                              channel=str(channel),mute="0",solo="1",gain="0.5")
@@ -36,6 +39,9 @@ def small_project(path):
     def encode(node):
         parts = [b"\x01"+key(node.tag)]
         for name,value in node.attrib.items():
+            if node.tag == "thumbnail":
+                parts.append(b"\x10"+key(name)+struct.pack("<i",len(thumbnail))+thumbnail)
+                continue
             raw = value.encode("utf-16le")
             parts.append(b"\x03"+key(name)+struct.pack("<i",len(raw))+raw)
         parts.extend(encode(child) for child in node)
@@ -53,6 +59,56 @@ def small_project(path):
 
 
 class ImportTests(unittest.TestCase):
+    def test_incomplete_project_or_audio_is_not_imported_as_silence(self):
+        cases = [
+            ("DROP TABLE project", "Projektkatalog"),
+            ("UPDATE project SET doc=NULL", "Projektkatalog"),
+            ("DROP TABLE sampleblocks", "Audioblöcke"),
+            ("DELETE FROM sampleblocks WHERE blockid=2", "Audioblock 2 fehlt"),
+            ("UPDATE sampleblocks SET samples=X'001122' WHERE blockid=1", "Audioblock 1"),
+        ]
+        with tempfile.TemporaryDirectory() as folder:
+            for index, (query, message) in enumerate(cases):
+                with self.subTest(query=query):
+                    path = Path(folder)/f"Unvollständig-{index}.aup4"
+                    small_project(path, thumbnail=b"\xff\x00")
+                    with closing(sqlite3.connect(path)) as db:
+                        db.execute(query)
+                        db.commit()
+                    with self.assertRaisesRegex(ValueError, message):
+                        load_audacity(path)
+
+    def test_aup4_binary_thumbnail_before_stereo_tracks(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for data in (b"", bytes(range(256))*1025):
+                with self.subTest(size=len(data)):
+                    path = Path(folder)/f"Vorschau-{len(data)}.aup4"
+                    small_project(path, data)
+                    original = path.read_bytes()
+                    tracks, notes = load_audacity(path)
+                    self.assertFalse(notes)
+                    track, = tracks
+                    self.assertEqual((track.name, track.channels, track.offset), ("Stimme", 2, RATE+1))
+                    np.testing.assert_array_equal(track.clip, [[.25,-.5],[-.25,.5],[0,0],[0,0]])
+                    self.assertEqual(path.read_bytes(), original)
+
+    def test_thumbnail_in_other_dictionary_and_empty_project(self):
+        outer = b"\x00\x01\x0f\x00\x00\x07\x00project"
+        nested = (b"\x0d\x0f\x00\x00\x09\x00thumbnail\x0f\x01\x00\x04\x00data"
+                  b"\x01\x00\x00\x10\x01\x00\x03\x00\x00\x00\xff\x0e\x00\x02\x00\x00\x0e")
+        root = decode_catalog(outer, b"\x01\x00\x00" + nested + b"\x02\x00\x00")
+        self.assertEqual(import_tracks(root, None), ([], []))
+
+    def test_invalid_binary_fields_do_not_swallow_audio_or_crash(self):
+        names = b"\x00\x01\x0f\x00\x00\x07\x00project\x0f\x01\x00\x04\x00data"
+        start = b"\x01\x00\x00\x10\x01\x00"
+        for doc in (start, start+b"\x00", start+struct.pack("<i",-1),
+                    start+struct.pack("<i",2**31-1)+b"x", start+struct.pack("<i",3)+b"\x02\x00\x00",
+                    b"\x10\x01\x00"+bytes(4), b"\x01\x00\x00\x10\x02\x00"+bytes(4),
+                    b"\x0e", b"\x02\x00\x00", b"\x00\x08", b"\x11"):
+            with self.subTest(doc=doc), self.assertRaises(ValueError):
+                decode_catalog(names, doc)
+
     def test_channels_trim_silence_and_native_roundtrip(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder)/"Musik.aup3"
