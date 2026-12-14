@@ -58,29 +58,37 @@ class Arrangement:
         menu.add_separator()
         self.track_commands(menu)
         menu.add_checkbutton(label="An Clipgrenzen einrasten",variable=self.snap_enabled,command=self.clear_snap)
-        snap = tk.Checkbutton(bar, text="Einrasten", variable=self.snap_enabled, bg=bar["bg"], fg=LIGHT,
-                       activebackground=bar["bg"], activeforeground=INK, selectcolor=FIELD,
-                       font=("Segoe UI",10), cursor="hand2", command=self.clear_snap)
+        menu.add_separator()
+        menu.add_command(label="Ganzes Projekt anzeigen",accelerator="Strg+F",command=self.fit_project)
+        menu.add_command(label="Auswahl vergrößern",accelerator="Strg+E",command=self.fit_selection)
         zoom = tk.Frame(bar, bg=bar["bg"])
+        self.zoom_items={}
         zoom.pack(side="right")
-        for title, action in (("Gesamt", self.fit_project), ("Auswahl", self.fit_selection),
-                              ("+", lambda: self.zoom(.5)), ("−", lambda: self.zoom(2))):
+        for title, action in (("−", lambda: self.zoom(2)), ("+", lambda: self.zoom(.5)),
+                              ("Gesamt", self.fit_project), ("Auswahl", self.fit_selection)):
             w = button(zoom, title, action, FIELD, INK)
             w.configure(padding=(7,3))
-            w.pack(side="right", padx=1)
-        def fit(event):
-            # Leave menu access to all commands on narrow windows.
-            space = event.width - (self.add.winfo_reqwidth()+2*self.undo_btn.winfo_reqwidth()
-                                   +menu_button.winfo_reqwidth()+zoom.winfo_reqwidth()+65)
-            for w in [*self.edit_tools.values(),snap]:
-                space -= w.winfo_reqwidth()+6
-                if space >= 0 and not w.winfo_manager():
-                    w.pack(side="left",before=menu_button,padx=2)
-                if space < 0 and w.winfo_manager():
-                    w.pack_forget()
-        for w in self.edit_tools.values():
-            w.pack_forget()
-        bar.bind("<Configure>",fit)
+            self.zoom_items[title]=w
+        self.edit_anchor=menu_button
+        self.edit_bar=bar
+        bar.bind("<Configure>",lambda _:self.show_edit_tools())
+        self.show_edit_tools()
+
+    def show_edit_tools(self):
+        # Keep the transport still when the time selection changes.
+        width=self.edit_bar.winfo_width()
+        for title,w in self.zoom_items.items():
+            visible = title in ("+","−") or (width>=1080 and (title=="Gesamt" or self.region))
+            if visible and not w.winfo_manager():
+                w.pack(side="left",padx=2)
+            elif not visible and w.winfo_manager():
+                w.pack_forget()
+        for key,w in self.edit_tools.items():
+            visible=width>=1210 and (self.region or (key=="paste" and self.clipboard))
+            if visible and not w.winfo_manager():
+                w.pack(side="left",before=self.edit_anchor,padx=1)
+            elif not visible and w.winfo_manager():
+                w.pack_forget()
 
     def menu_state(self):
         for i, (_, _, key, _) in enumerate(self.commands):
@@ -145,6 +153,7 @@ class Arrangement:
         if action in ("copy", "cut"):
             self.clipboard = schnitt.copy_range(tracks, rows, lo, hi)
             self.edit_tools["paste"].config(state="normal")
+            self.show_edit_tools()
             if action == "copy":
                 self.info(f"{timestamp(hi-lo)} aus {len(rows)} Spur(en) kopiert.")
                 return
@@ -305,6 +314,7 @@ class Arrangement:
     def range_overlay(self):
         c = self.board
         c.delete("selection")
+        self.show_edit_tools()
         for action,w in self.edit_tools.items():
             enabled = self.clipboard is not None if action=="paste" else bool(self.tracks if action=="split" else self.region)
             w.config(state="normal" if enabled else "disabled")

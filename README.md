@@ -6,13 +6,13 @@ Spurwerk ist ein Mehrspur-Editor für Windows. Du kannst Mikrofon oder Keyboard 
 
 Lade **Spurwerk-Setup.exe** für Windows x64 herunter. Der Installer richtet Spurwerk für dein Windows-Konto ein und legt auf Wunsch eine Desktop-Verknüpfung an. Als portable Ausgabe steht **Spurwerk.exe** bereit. Beide enthalten Python, FFmpeg und die Audio-Laufzeit. [Windows-Installer](https://github.com/Hawk3388/Spurwerk/releases/latest/download/Spurwerk-Setup.exe) · [Alle Downloads](https://github.com/Hawk3388/Spurwerk/releases/latest)
 
-Öffne **Einstellungen** oben rechts oder mit **Strg+,**. Über **Nach Updates suchen** prüfst du die aktuelle stabile GitHub-Version. **Update installieren** lädt das Setup, vergleicht Größe und SHA-256-Prüfsumme und startet Spurwerk nach der Installation neu. Bei offenen Änderungen kannst du vorher speichern oder abbrechen. Auch aus der portablen Ausgabe startet das Update eine Installation für dein Windows-Konto.
+Öffne **Datei → Einstellungen** oder mit **Strg+,**. Über **Nach Updates suchen** prüfst du die aktuelle stabile GitHub-Version. **Update installieren** lädt das Setup, vergleicht Größe und SHA-256-Prüfsumme und startet Spurwerk nach der Installation neu. Bei offenen Änderungen kannst du vorher speichern oder abbrechen. Auch aus der portablen Ausgabe startet das Update eine Installation für dein Windows-Konto.
 
 Über **Projekt öffnen** (Strg+O) lädst du Audacity-Projekte (`.aup4`, `.aup3`, `.aup`) oder eigene `.songstudio`-Projekte. **Instrumental laden** fügt eine Audiodatei als Beat hinzu. Beim Exportieren als WAV oder MP3 verarbeitet Spurwerk die erkannten Gesangstakes. [Schnellstart und Tastenkürzel](Schnellstart.txt)
 
 ## Stimme und Effekte
 
-Wähle die Gesangsspur und starte unter **Stimme** mit **Natürlich**. Markiere einen Refrain und aktiviere **Loop** mit **L**. Mit **Original anhören** kannst du die Bearbeitung vergleichen. Schalte den Vergleich vor dem Export wieder aus, wenn die Effekte im Mix bleiben sollen.
+Wähle die Gesangsspur und starte unter **Stimme** mit **Natürlich**. Unter **Mehr** findest du die Tonart, die Melodievorlage und weitere Klangregler. Markiere einen Refrain und aktiviere **Loop** mit **L**. Mit **Original anhören** kannst du die Bearbeitung vergleichen. Schalte den Vergleich vor dem Export wieder aus, wenn die Effekte im Mix bleiben sollen.
 
 Unter **Effekte** kannst du Stereo-Hall und Chor unabhängig dosieren oder **Breiter Refrain** auswählen. Die vier leicht versetzten Begleitstimmen folgen der Hauptstimme im Unisono. Die Einstellungen gelten für die gesamte Spur. Für einzelne Abschnitte kannst du mit Strg+D eine Auswahl auf eine eigene Spur kopieren und sie im Original mit Strg+Alt+K durch Stille ersetzen.
 

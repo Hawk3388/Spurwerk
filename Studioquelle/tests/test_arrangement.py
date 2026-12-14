@@ -56,8 +56,10 @@ class ArrangementTests(unittest.TestCase):
         app.reset_project([], None)
         self.root.update_idletasks()
         self.assertNotIn("window", [app.board.type(i) for i in app.board.find_all()])
-        buttons = {w.cget("text").strip(): w for w in app.project_label.master.winfo_children()
-                   if w.winfo_class() == "TButton"}
+        buttons = {w.cget("text").strip():w for w in app.start_buttons if w.winfo_ismapped()}
+        self.assertEqual(set(buttons),{"Instrumental laden","Aufnehmen","Projekt öffnen"})
+        self.assertFalse(app.toolbar.winfo_ismapped())
+        self.assertFalse(app.sidebar.winfo_ismapped())
         with patch("songstudio.filedialog.askopenfilenames", return_value=()) as pick:
             buttons["Instrumental laden"].invoke()
             self.assertEqual(pick.call_args.kwargs["title"], "Instrumental laden")
@@ -73,6 +75,10 @@ class ArrangementTests(unittest.TestCase):
             while not app.results.empty():
                 callback, result = app.results.get()
                 callback(result)
+            self.root.update_idletasks()
+            self.assertTrue(app.toolbar.winfo_ismapped())
+            self.assertTrue(app.sidebar.winfo_ismapped())
+            self.assertFalse(any(w.winfo_ismapped() for w in app.start_buttons))
             self.assertEqual(app.project_name(), "Gesang")
             self.assertEqual(app.tracks[0].channels, 2)
             self.assertIsNone(app.path)
@@ -106,6 +112,24 @@ class ArrangementTests(unittest.TestCase):
         self.assertFalse(app.tracks[0].tune)
         self.assertTrue(app.tracks[0].balance)
         self.assertEqual(app.tracks[0].gain,0)
+
+    def test_compact_editor_keeps_zoom_and_hides_advanced_controls(self):
+        app=self.studio
+        old=self.root.geometry()
+        try:
+            self.root.geometry("940x620")
+            app.add_empty_track(1,"Gesang")
+            self.root.update()
+            self.assertTrue(all(app.zoom_items[k].winfo_ismapped() for k in ("−","+")))
+            self.assertFalse(app.advanced)
+            self.assertIsNone(app.hint)
+            app.more_settings()
+            self.assertIsNotNone(app.hint)
+            app.more_settings()
+            self.assertIsNone(app.hint)
+        finally:
+            self.root.geometry(old)
+            self.root.update_idletasks()
 
     def test_loop_is_bound_to_selection_and_stop_returns_to_start(self):
         app=self.studio

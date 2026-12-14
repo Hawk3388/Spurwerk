@@ -13,11 +13,32 @@ ROLE_ICON = {"Beat":"beat","Gesang":"mic","Keyboard":"keys","Melodievorlage":"gu
 SYMBOLS = "wave new open save export plus down undo redo play pause stop record back mic keys guide beat sliders more volume compare check arrow".split()
 
 
+def welcome_wave(root):
+    """Render the start screen's ribbon once, using subpixel coverage for the fine lines."""
+    import numpy as np
+    w,h = 580,130
+    canvas=np.empty((h,w,3),float)
+    canvas[:]=[int(DARK[i:i+2],16) for i in (1,3,5)]
+    u=np.linspace(-1,1,w)
+    x=np.arange(w)
+    for phase in np.linspace(0,1,25):
+        wave=np.sin(10*u+phase*3.4)+.43*np.sin(21*u-phase*3.2)
+        y=h/2+(1-abs(u))**1.7*(39*wave+20*(phase-.5))
+        color=np.array((94+70*phase,235-91*phase,199+56*phase))
+        for offset in (-1,0,1):
+            row=np.rint(y).astype(int)+offset
+            opacity=(.88*np.maximum(0,1.12-abs(row-y))*(1-u**4))[:,None]
+            canvas[row,x]+=opacity*(color-canvas[row,x])
+    pixels=f"P6 {w} {h} 255\n".encode()+canvas.astype("uint8").tobytes()
+    return tk.PhotoImage(master=root,data=pixels,format="PPM")
+
+
 class Artwork:
     def __init__(self,root):
         folder=Path(__file__).parent/"medien"
         atlas=tk.PhotoImage(master=root,file=folder/"symbole.png")
         self.symbols={}
+        self.wave=welcome_wave(root)
         for i,name in enumerate(SYMBOLS):
             for row,tone in enumerate(("light","muted","dark","accent","disabled")):
                 icon=tk.PhotoImage(master=root,width=20,height=20)

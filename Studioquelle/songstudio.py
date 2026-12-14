@@ -155,63 +155,61 @@ class Studio(Arrangement):
             brand.create_line(x,17-h/2,x,17+h/2,width=3,capstyle="round",
                               fill=(ACCENT,ACCENT,ACCENT,"#71dbe4","#7ac2ff","#b49aff")[i])
         label(top,"Spurwerk",16,INK,True).pack(side="left",padx=(8,18))
-        rule(top,True).pack(side="left",fill="y",pady=6)
-        button(top,"  Exportieren",self.export_dialog,ACCENT,BG,icon("export","dark")).pack(side="right",padx=(12,0))
-        for text,fn,symbol in (("Speichern",self.save,"save"),
-                               ("Instrumental laden",lambda:self.import_audio("Beat"),"beat"),
-                               ("Projekt öffnen",self.open_project,"open"),("Neu",self.new,"new")):
-            button(top,"  "+text,fn,BG,LIGHT,icon(symbol,"muted")).pack(side="right",padx=1)
+        self.file_btn=tk.Menubutton(top,text="Datei  ▾",bg=BG,fg=LIGHT,activebackground=FIELD,
+                                    activeforeground=INK,font=("Segoe UI",10),padx=10,pady=5,cursor="hand2")
+        self.file_btn.pack(side="left")
+        files=tk.Menu(self.file_btn,tearoff=False)
+        self.file_btn.configure(menu=files)
+        self.file_menu=files
+        for text,shortcut,action in (("Neu","Strg+N",self.new),("Projekt öffnen …","Strg+O",self.open_project),
+                                     ("Speichern","Strg+S",self.save),("Speichern unter …","Strg+Umschalt+S",lambda:self.save(True)),
+                                     ("Exportieren …","",self.export_dialog)):
+            files.add_command(label=text,accelerator=shortcut,command=action)
+        files.add_separator()
+        for role in ROLES:
+            name="Instrumental" if role=="Beat" else role
+            files.add_command(label=name+" laden …",command=lambda r=role:self.import_audio(r))
+        files.add_separator()
+        files.add_command(label="Aufnahme und Eingang …",command=self.record_dialog)
+        files.add_command(label="Einstellungen …",accelerator="Strg+,",command=self.settings)
+        self.top_actions=tk.Frame(top,bg=BG)
+        for text,fn,symbol in (("Instrumental laden",lambda:self.import_audio("Beat"),"beat"),
+                               ("Speichern",self.save,"save")):
+            button(self.top_actions,"  "+text,fn,BG,LIGHT,icon(symbol,"muted")).pack(side="left",padx=2)
+        button(self.top_actions,"  Exportieren",self.export_dialog,ACCENT,BG,icon("export","dark")).pack(side="left",padx=(10,0))
+        button(top,"",self.settings,BG,LIGHT,icon("sliders","muted")).pack(side="right",padx=(12,0))
         self.project_label=label(top,"",10,SOFT)
-        self.project_label.pack(side="left",padx=16,fill="x",expand=True)
+        self.project_label.pack(side="left",padx=15,fill="x",expand=True)
         rule(r).pack(fill="x")
         footer=tk.Frame(r,bg=BG,padx=16,pady=5)
         footer.pack(side="bottom",fill="x")
-        self.format_label=label(footer,"44,1 kHz    /    Stereo",9,SOFT)
-        self.format_label.pack(side="right")
+        self.meter=tk.Canvas(footer,width=98,height=18,bg=BG,highlightthickness=0)
+        self.meter_title=label(footer,"AUSGANG",8,SOFT,True)
         self.range_label=label(footer,"",9,ACCENT)
         self.range_label.pack(side="right",padx=16)
-        self.status=label(footer,"Bereit",9,SOFT)
+        self.status=label(footer,"",9,SOFT)
         self.status.pack(side="left",fill="x",expand=True,padx=(0,12))
-        rule(r).pack(side="bottom",fill="x")
-        transport=tk.Frame(r,bg=SUB,padx=14,pady=10)
-        transport.pack(fill="x")
+        transport=self.toolbar=tk.Frame(r,bg=SUB,padx=12,pady=9)
         self.tool(transport,"back",lambda:self.jump(0),"Zum Anfang   ·   Pos1")
-        self.play_btn=button(transport,"  Abspielen",self.play,ACCENT,BG,icon("play","dark"))
+        self.play_btn=button(transport,"",self.play,ACCENT,BG,icon("play","dark"))
         self.play_btn.pack(side="left",padx=4)
-        self.tool(transport,"stop",self.stop,"Stopp   ·   Esc",FIELD)
         self.record_btn=button(transport,"  Aufnehmen",self.record,"#482934","#ffb5b4",icon("record","accent"))
-        self.record_btn.pack(side="left",padx=(5,3))
-        button(transport,"Eingang …",self.record_dialog,SUB,LIGHT).pack(side="left")
-        self.loop_button=button(transport,"Loop",self.toggle_loop,FIELD,LIGHT)
+        self.record_btn.pack(side="left",padx=(4,3))
+        self.loop_button=button(transport,"Loop",self.toggle_loop,SUB,LIGHT)
         self.loop_style=self.loop_button.cget("style")
         self.loop_button.config(width=7,padding=(4,6))
-        self.loop_button.pack(side="left",padx=(8,0))
-        panel=tk.Frame(transport,bg=BG,padx=15,pady=2)
-        panel.pack(side="left",padx=(13,8))
-        self.timer=label(panel,"00:00.0",17,ACCENT,True)
-        self.timer.config(font=("Cascadia Mono",17))
-        self.timer.pack(side="left")
-        self.total=label(panel,"",10,SOFT)
-        self.total.pack(side="left",padx=(10,0))
-        button(transport,"  Einstellungen",self.settings,SUB,LIGHT,icon("sliders","muted")).pack(side="right")
-        rule(transport,True).pack(side="right",fill="y",padx=12,pady=3)
-        self.meter=tk.Canvas(transport,width=98,height=18,bg=SUB,highlightthickness=0)
-        self.meter.pack(side="right")
-        self.meter_title=label(transport,"AUSGANG",8,SOFT,True)
-        def size_meter(event):
-            self.meter.config(width=98 if event.width>=1040 else 64)
-            if event.width>=1080 and not self.meter_title.winfo_manager():
-                self.meter_title.pack(side="right",padx=9)
-            elif event.width<1080:
-                self.meter_title.pack_forget()
-        transport.bind("<Configure>",size_meter)
-        rule(r).pack(fill="x")
-        body=tk.Frame(r,bg=BG)
+        self.loop_button.pack(side="left",padx=(4,0))
+        self.timer=label(transport,"00:00.000",14,ACCENT)
+        self.timer.config(font=("Cascadia Mono",14))
+        self.timer.pack(side="left",padx=(10,8))
+        self.total=label(transport,"",10,SOFT)
+        self.total.pack(side="left",padx=(0,6))
+        rule(transport,True).pack(side="left",fill="y",padx=9,pady=6)
+        body=self.body=tk.Frame(r,bg=BG)
         body.pack(fill="both",expand=True)
-        sidebar=tk.Frame(body,bg=PAPER,width=314)
-        sidebar.pack(side="right",fill="y")
+        sidebar=self.sidebar=tk.Frame(body,bg=PAPER,width=300)
         sidebar.pack_propagate(False)
-        self.fx_tab = False
+        self.fx_tab = self.advanced = False
         self.shown_track = -1
         self.side_view=tk.Canvas(sidebar,bg=PAPER,bd=0,highlightthickness=0)
         side_scroll=ttk.Scrollbar(sidebar,command=self.side_view.yview)
@@ -232,12 +230,10 @@ class Studio(Arrangement):
             if str(e.widget).startswith(str(self.side_view)) and self.side.winfo_height()>self.side_view.winfo_height():
                 self.side_view.yview_scroll(-int(e.delta/120),"units")
         r.bind_all("<MouseWheel>",scroll_inspector,add="+")
-        rule(body,True).pack(side="right",fill="y")
-        editor=tk.Frame(body,bg=DARK)
+        editor=self.editor=tk.Frame(body,bg=DARK)
         editor.pack(side="left",fill="both",expand=True)
-        bar=tk.Frame(editor,bg=SUB,padx=12,pady=6)
-        bar.pack(fill="x")
-        self.add=button(bar,"  Spur hinzufügen",self.add_menu,FIELD,INK,icon("plus"))
+        bar=transport
+        self.add=button(bar,"  Spur",self.add_menu,FIELD,INK,icon("plus"))
         self.add.pack(side="left",padx=(0,10))
         self.undo_btn=self.tool(bar,"undo",self.undo,"Rückgängig   ·   Strg+Z")
         self.redo_btn=self.tool(bar,"redo",self.redo,"Wiederherstellen   ·   Strg+Y")
@@ -266,8 +262,8 @@ class Studio(Arrangement):
         self.board.pack(fill="both",expand=True)
         self.start_buttons = [
             button(self.board, "  Projekt öffnen", self.open_project, ACCENT, BG, icon("open","dark")),
-            button(self.board, "  Beat laden", lambda:self.import_audio("Beat"), FIELD, INK, icon("beat")),
-            button(self.board, "  Gesang laden", lambda:self.import_audio("Gesang"), FIELD, INK, icon("mic"))]
+            button(self.board, "  Instrumental laden", lambda:self.import_audio("Beat"), FIELD, INK, icon("beat")),
+            button(self.board, "  Aufnehmen", self.record_dialog, FIELD, INK, icon("record","accent"))]
         self.board.bind("<Configure>",lambda _:self.draw())
         self.board.bind("<Button-1>",self.press)
         self.board.bind("<B1-Motion>",self.move)
@@ -497,7 +493,7 @@ class Studio(Arrangement):
         self.saved = None if import_name else tracks
         self.view_start, self.view_span = 0, None
         self.install(tracks, 0 if tracks else -1, ((),None,0))
-        self.info("Projekt geöffnet." if path else "Neues Projekt.")
+        self.info("Projekt geöffnet." if path else "")
 
     def new(self):
         self.choose_dirty(lambda: self.reset_project([], None))
@@ -629,7 +625,7 @@ class Studio(Arrangement):
             try:
                 self.clear_snap()
                 self.transport.begin(self.mix[:self.play_end], start_frame, self.output_id, loop=self.loop)
-                self.play_btn.config(text="  Stopp",image=self.art.icon("stop","dark"))
+                self.play_btn.config(image=self.art.icon("stop","dark"))
                 self.info("Wiedergabe · Änderungen am Stimmklang sind im Mix hörbar.")
             except Exception as exc:
                 self.error(exc)
@@ -655,7 +651,7 @@ class Studio(Arrangement):
             return
         samples = self.transport.stop()
         self.play_end = None
-        self.play_btn.config(text="  Abspielen",image=self.art.icon("play","dark"))
+        self.play_btn.config(image=self.art.icon("play","dark"))
         if mode == "record":
             self.cursor = self.transport.record_start
             row, self.record_row = self.record_row, None
@@ -685,6 +681,7 @@ class Studio(Arrangement):
         else:
             self.info("Angehalten.")
         if mode=="record" and samples is None:
+            self.workspace()
             self.draw()
         if reveal and not self.view_start <= self.cursor < self.view_start+self.span():
             self.set_view(self.cursor-self.span()*.15,self.span())
@@ -700,7 +697,8 @@ class Studio(Arrangement):
         name = self.project_name()
         if self.tracks != self.saved:
             name += "  •"
-        self.project_label.config(text=name[:32])
+        self.workspace()
+        self.project_label.config(text=name[:32] if self.tracks else "")
         self.root.title(name + " – Spurwerk")
         self.undo_btn.config(state="normal" if self.undo_stack else "disabled")
         self.redo_btn.config(state="normal" if self.redo_stack else "disabled")
@@ -715,22 +713,10 @@ class Studio(Arrangement):
         """Empty timeline with native, keyboard-accessible entry points."""
         c = self.board
         cx, cy = width//2, height//2
-        y = cy - 72
-        for line in range(24):
-            phase = line/23
-            points = []
-            for i in range(-130,131):
-                u = i/130
-                amp = (1-abs(u))**1.7
-                v = math.sin(10*u+phase*3.4) + .43*math.sin(21*u-phase*3.2)
-                points.extend((cx+u*min(300,width*.45), y+amp*(36*v+20*(phase-.5))))
-            color = "#%02x%02x%02x"%(round(95+71*phase),round(226-86*phase),round(198+57*phase))
-            c.create_line(*points,fill=color,width=1)
+        c.create_image(cx,cy-72,image=self.art.wave)
         c.create_text(cx,cy+18,text="Dein neuer Song",fill=INK,font=("Segoe UI",21,"bold"))
-        c.create_text(cx,cy+58,text="Öffne ein Projekt oder starte mit einer Audiospur.",
-                      fill=SOFT,font=("Segoe UI",11))
-        for w,dx in zip(self.start_buttons,(-154,0,154)):
-            w.place(x=cx+dx,y=cy+112,anchor="center",width=144,height=40)
+        for w,dx in zip(self.start_buttons,(-173,0,173)):
+            w.place(x=cx+dx,y=cy+82,anchor="center",width=162,height=42)
 
     def draw(self):
         c=self.board
@@ -743,7 +729,11 @@ class Studio(Arrangement):
             self.hscroll.pack_forget()
             self.range_overlay()
             self.mark_cursor()
-            self.welcome(width,height)
+            if self.transport.mode!="record":
+                self.welcome(width,height)
+            else:
+                for w in self.start_buttons:
+                    w.place_forget()
             return
         for w in self.start_buttons:
             w.place_forget()
@@ -859,26 +849,29 @@ class Studio(Arrangement):
         self.side_view.yview_moveto(0)
         self.inspector()
 
-    def shortcuts(self):
-        p=self.side
-        label(p,"Schnellstart",15,INK,True).pack(anchor="w",pady=(2,6))
-        self.explanation("Für eine Aufnahme legst du zuerst eine leere Spur an.")
-        for text,channels,symbol in (("Mono · Mikrofon",1,"mic"),("Stereo · Keyboard",2,"keys")):
-            button(p,"  "+text,lambda n=channels:self.add_empty_track(n,"Keyboard" if n==2 else "Gesang"),FIELD,INK,
-                   self.art.icon(symbol)).pack(fill="x",pady=(0,6))
-        self.section("Tastenkürzel")
-        for text,key in (("Start / Stopp","Leertaste"),("Loop","L"),("Aufnehmen","R"),("Teilen","Strg + I"),
-                         ("Einzoomen","Strg + 1"),("Alles anzeigen","Strg + F"),("Rückgängig","Strg + Z")):
-            row=tk.Frame(p,bg=PAPER)
-            row.pack(fill="x",pady=4)
-            label(row,text,10,LIGHT).pack(side="left")
-            k=label(row,"  "+key+"  ",9,LIGHT,bg=FIELD)
-            k.config(pady=3)
-            k.pack(side="right")
-        self.section("Melodievorlage")
-        self.explanation("Eine Originalstimme gibt die Zieltöne vor und bleibt im Mix stumm.")
-        button(p,"  Vorlage laden",lambda:self.import_audio("Melodievorlage"),SUB,INK,
-               self.art.icon("guide","muted")).pack(fill="x")
+    def workspace(self):
+        active=bool(self.tracks) or self.transport.mode=="record"
+        if active == getattr(self,"workspace_active",None):
+            return
+        self.workspace_active=active
+        if active:
+            self.toolbar.pack(fill="x",before=self.body)
+            self.sidebar.pack(side="right",fill="y",before=self.editor)
+            self.top_actions.pack(side="right",before=self.project_label)
+            self.meter.pack(side="right",before=self.range_label)
+            self.meter_title.pack(side="right",padx=8,before=self.range_label)
+        else:
+            for w in (self.toolbar,self.sidebar,self.top_actions,self.meter,self.meter_title):
+                w.pack_forget()
+            self.fx_tab=self.advanced=False
+            self.info("")
+
+    def more_settings(self):
+        self.advanced=not self.advanced
+        self.inspector()
+        if self.advanced:
+            self.side_view.update_idletasks()
+            self.side_view.yview_moveto(1)
 
     def inspector(self):
         p=self.side
@@ -888,14 +881,22 @@ class Studio(Arrangement):
         if self.selected != self.shown_track:
             self.side_view.yview_moveto(0)
             self.shown_track=self.selected
+            self.advanced=False
         if not 0<=self.selected<len(self.tracks):
-            self.shortcuts()
+            if self.transport.mode=="record":
+                label(p,"Aufnahme läuft",13,INK,True).pack(anchor="w")
             return
         t=self.tracks[self.selected]
         header=tk.Frame(p,bg=PAPER)
         header.pack(fill="x")
-        label(header,"SPUR  %02d" % (self.selected+1),9,SOFT,True).pack(side="left")
-        label(header,"   /   "+("Mono" if t.channels==1 else "Stereo"),9,SOFT).pack(side="left")
+        role=tk.Menubutton(header,text=t.role+"  ▾",bg=PAPER,fg=COLORS[t.role],
+                           activebackground=FIELD,activeforeground=INK,relief="flat",cursor="hand2",
+                           font=("Segoe UI",10,"bold"),padx=0,pady=3)
+        role.pack(side="left")
+        roles=tk.Menu(role,tearoff=False)
+        role.configure(menu=roles)
+        for name in ROLES:
+            roles.add_command(label=name,command=lambda r=name:self.edit(role=r))
         menu=tk.Menubutton(header,image=self.art.icon("more","muted"),bg=PAPER,fg=INK,relief="flat",
                            activebackground=FIELD,cursor="hand2",padx=4)
         menu.pack(side="right")
@@ -906,21 +907,13 @@ class Studio(Arrangement):
         options.add_command(label="Ende am Abspielkopf kürzen",command=lambda:self.trim(False))
         options.add_separator()
         options.add_command(label="Spur entfernen",command=lambda:self.change(self.tracks[:self.selected]+self.tracks[self.selected+1:]))
-        title=label(p,t.name,13,INK,True)
+        title=label(p,t.name if len(t.name)<=44 else t.name[:41]+"…",14,INK,True)
         title.config(wraplength=256,justify="left",cursor="hand2")
         title.bind("<Double-Button-1>",lambda e:self.rename())
         title.pack(anchor="w",pady=(2,9))
-        row=tk.Frame(p,bg=PAPER)
-        row.pack(fill="x",pady=(0,4))
-        label(row,"Spurtyp",10,COLORS[t.role],True).pack(side="left")
-        role=ttk.Combobox(row,state="readonly",values=ROLES,width=17,font=("Segoe UI",10))
-        role.set(t.role)
-        role.pack(side="right")
-        role.bind("<<ComboboxSelected>>",lambda _:self.edit(role=role.get()))
         if t.role=="Melodievorlage":
-            self.section("Tonhöhenkorrektur")
             self.switch("Vorlage deaktivieren","mute",t)
-            self.explanation("Richte die Vorlage am Gesang aus. Ihre Noten steuern die Korrektur. Die Vorlage selbst bleibt stumm.")
+            self.explanation("Die Vorlage gibt die Töne vor und bleibt im Mix stumm.")
             return
         gain=t.gain-t.import_gain if t.role=="Gesang" and t.auto_mix else t.gain
         base=t.import_gain if t.role=="Gesang" and t.auto_mix else 0
@@ -928,11 +921,8 @@ class Studio(Arrangement):
                     gain,min(-36,math.floor(gain)),min(24-base,max(12,math.ceil(gain))),"dB")
         if t.role!="Gesang":
             self.section("Gesang hinzufügen")
-            self.explanation("Die Musik gibt die Tonart vor. Die Stimmkorrektur bearbeitet nur Gesangsspuren.")
             button(p,"  Gesang laden",lambda:self.import_audio("Gesang"),FIELD,INK,self.art.icon("mic")).pack(fill="x",pady=(2,8))
             button(p,"  Mono-Spur anlegen",lambda:self.add_empty_track(1,"Gesang"),SUB,INK,self.art.icon("plus")).pack(fill="x")
-            self.section("Schnitt")
-            self.explanation("Ziehe oben am Clip, um ihn zu verschieben. Ziehe in der Wellenform, um einen Bereich zu markieren.")
             return
         tabs=tk.Frame(p,bg=BG,padx=3,pady=3)
         tabs.pack(fill="x",pady=(10,8))
@@ -945,13 +935,10 @@ class Studio(Arrangement):
         if t.dry:
             self.explanation("Alle Stimmeffekte sind beim Abspielen und Exportieren aus.")
         if self.fx_tab:
-            self.section("Raum und Breite")
             self.slider("Stereo-Hall","hall",t.hall,0,100,"%")
-            self.explanation("Weicher Hall mit 30 ms Vorverzögerung.")
             self.slider("Chor","choir",t.choir,0,100,"%")
-            self.explanation("Vier Stimmen im Stereobild.")
             self.switch("Kurzer Raum","room",t)
-            self.section("Effektvorgaben")
+            self.section("Vorgaben")
             for text,hall,choir in (("Intim",12,0),("Breiter Refrain",27,45),("Große Bühne",52,26)):
                 active=(hall,choir)==(t.hall,t.choir) and not t.room and not t.dry
                 button(p,text,lambda h=hall,c=choir:self.edit(hall=h,choir=c,room=False,dry=False),
@@ -959,8 +946,6 @@ class Studio(Arrangement):
             button(p,"Effekte zurücksetzen",lambda:self.edit(hall=0,choir=0,room=False),PAPER,SOFT).pack(fill="x",pady=4)
             return
         self.switch("Automix beim Export","auto_mix",t)
-        if t.auto_mix:
-            self.explanation("Beim Export werden Klang und Pegel an die Vorlage angepasst." if any(v.role=="Melodievorlage" and v.clips and not v.mute for v in self.tracks) else "Tonhöhe und Pegel folgen der Begleitung.")
         self.section("Tonhöhe")
         presets=tk.Frame(p,bg=SUB,padx=3,pady=3)
         presets.pack(fill="x",pady=(2,7))
@@ -972,9 +957,15 @@ class Studio(Arrangement):
             item.config(padding=(6,4))
             item.pack(side="left",expand=True,fill="x")
         v=t.preview() if not t.dry else replace(t,dry=False).preview()
-        self.switch("Tonhöhe korrigieren","tune",v)
         if v.tune:
             self.slider("Stärke","strength",t.strength,0,100,"%")
+        else:
+            self.switch("Tonhöhe korrigieren","tune",v)
+        button(p,"Weniger  ▴" if self.advanced else "Mehr  ▾",self.more_settings,PAPER,SOFT).pack(anchor="w",pady=6)
+        if not self.advanced:
+            return
+        if v.tune:
+            self.switch("Tonhöhe korrigieren","tune",v)
             self.switch("Melodie folgen","tuning_mode",v)
             keybox=ttk.Combobox(p,state="readonly",values=("Tonart automatisch",)+KEYS,font=("Segoe UI",10))
             keybox.current(v.key+1)
@@ -1077,9 +1068,13 @@ class Studio(Arrangement):
                 self.clear_snap()
                 self.transport.begin(self.mix,frame,self.output_id,input_id,channels,self.listen)
             except Exception as exc:
-                self.error(f"{exc}\n\nÜber „Eingang …“ kannst du das Aufnahmegerät wählen.")
+                self.error(f"{exc}\n\nÜber „Datei → Aufnahme und Eingang“ wählst du das Aufnahmegerät.")
                 return
+            self.workspace()
             self.record_row = row
+            if not self.tracks:
+                self.inspector()
+                self.draw()
             self.record_view = (self.view_start,self.view_span)
             self.view_span = self.span()
             self.record_btn.configure(text="  Stopp")
