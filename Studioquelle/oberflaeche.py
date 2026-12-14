@@ -5,10 +5,10 @@ import sys
 import tkinter as tk
 from tkinter import font, ttk
 
-BG, PAPER, INK, SOFT = "#14171c", "#20242b", "#f0f1f3", "#a3adba"
-DARK, GRID, LIGHT, ACCENT = "#181c22", "#303640", "#dce1e8", "#ff995d"
-SUB, FIELD, EDGE = "#1b1f26", "#303640", "#353c46"
-COLORS = {"Beat":"#88b6fa","Gesang":"#ffae79","Keyboard":"#79cbb8","Melodievorlage":"#bba0e8"}
+BG, PAPER, INK, SOFT = "#10131c", "#191e2b", "#f0f4fc", "#a4b1ca"
+DARK, GRID, LIGHT, ACCENT = "#111621", "#232b3e", "#d4dff2", "#62e2c2"
+SUB, FIELD, EDGE = "#161b28", "#293247", "#30394e"
+COLORS = {"Beat":"#78bbff","Gesang":"#ffad88","Keyboard":"#61dfc1","Melodievorlage":"#b9a2ff"}
 ROLE_ICON = {"Beat":"beat","Gesang":"mic","Keyboard":"keys","Melodievorlage":"guide"}
 SYMBOLS = "wave new open save export plus down undo redo play pause stop record back mic keys guide beat sliders more volume compare check arrow".split()
 
@@ -24,6 +24,31 @@ class Artwork:
                 root.tk.call(icon,"copy",atlas,"-from",20*i,20*row,20*i+20,20*row+20)
                 self.symbols[name,tone]=icon
 
+        # Thin strokes on the editor toolbar, antialiased for crisp diagonals.
+        paths={
+            "split":[(9.5,2,9.5,18),(6,5,3,5,3,15,6,15),(13,5,16,5,16,15,13,15)],
+            "cut":[(6,7,16,16),(6,13,16,4)],
+            "copy":[(7,7,16,7,16,17,7,17,7,7),(4,13,3,13,3,3,12,3,12,4)],
+            "paste":[(6,4,3,4,3,17,16,17,16,4,13,4),(7,3,12,3,12,6,7,6,7,3),
+                     (7,10,12,10),(7,13,11,13)]}
+        for name,lines in paths.items():
+            segments=[(x,y,u-x,v-y) for line in lines for x,y,u,v in zip(line[::2],line[1::2],line[2::2],line[3::2])]
+            for tone,fg in (("light",LIGHT),("disabled","#556178")):
+                icon=tk.PhotoImage(master=root,width=20,height=20)
+                for x in range(20):
+                    for y in range(20):
+                        distance=20.
+                        for a,b,dx,dy in segments:
+                            f=max(0,min(1,((x-a)*dx+(y-b)*dy)/(dx*dx+dy*dy)))
+                            distance=min(distance,math.hypot(x-a-f*dx,y-b-f*dy))
+                        if name=="cut":
+                            distance=min(distance,*(abs(math.hypot(x-4,y-c)-2.4) for c in (5,15)))
+                        if distance<1.3:
+                            opacity=min(1.,1.3-distance)
+                            rgb=[round(int(fg[i:i+2],16)*opacity+int(SUB[i:i+2],16)*(1-opacity)) for i in (1,3,5)]
+                            icon.put("#%02x%02x%02x"%tuple(rgb),to=(x,y))
+                self.symbols[name,tone]=icon
+
     def icon(self,name,tone="light"):
         return self.symbols[name,tone]
 
@@ -35,11 +60,17 @@ def style(root):
                     arrowcolor=SOFT,bordercolor=EDGE,lightcolor=EDGE,darkcolor=EDGE,padding=(7,4))
     theme.map("TCombobox",fieldbackground=[("readonly",FIELD)],foreground=[("readonly",INK)],
               selectbackground=[("readonly",FIELD)],selectforeground=[("readonly",INK)])
-    theme.configure("Vertical.TScrollbar",background=EDGE,troughcolor=DARK,borderwidth=0,
-                    arrowcolor=SOFT,arrowsize=10,gripcount=0)
+    for orient in ("Horizontal","Vertical"):
+        name = orient+".TScrollbar"
+        theme.configure(name,background="#414e67",troughcolor=BG,bordercolor=BG,
+                        lightcolor=FIELD,darkcolor=FIELD,arrowsize=10,gripcount=0)
+        theme.layout(name, [(name+".trough", {"sticky":"nswe","children":[
+            (name+".thumb",{"expand":True,"sticky":"nswe"})]})])
+        theme.map(name,background=[("active","#61738d")])
+    root.option_add("*TCombobox*Listbox.font",("Segoe UI",10))
     root.option_add("*TCombobox*Listbox.background",PAPER)
     root.option_add("*TCombobox*Listbox.foreground",INK)
-    root.option_add("*TCombobox*Listbox.selectBackground","#514133")
+    root.option_add("*TCombobox*Listbox.selectBackground","#21645c")
     root.option_add("*TCombobox*Listbox.selectForeground",INK)
     if sys.platform=="win32":
         # Windows paints disabled menu entries with a light embossed edge.
@@ -98,8 +129,8 @@ def button(parent,text,action,bg=FIELD,fg=INK,icon=None):
     if key not in themes:
         theme=ttk.Style(root)
         name=f"Studio{len(themes)}"
-        hover="#ffae7e" if bg==ACCENT else "#3d454f"
-        tiles=[rounded_tile(root,tint,surround) for tint in (bg,hover,"#b9754c" if bg==ACCENT else "#444e5c")]
+        hover="#87efd4" if bg==ACCENT else "#384660"
+        tiles=[rounded_tile(root,tint,surround) for tint in (bg,hover,"#40c8ac" if bg==ACCENT else "#45536a")]
         theme.element_create(name,"image",tiles[0],("pressed",tiles[2]),("active",tiles[1]),
                              ("focus",tiles[1]),border=7,padding=2,sticky="nsew")
         theme.layout(name+".TButton",[(name,{"sticky":"nsew","children":[
@@ -125,10 +156,10 @@ def toggle(parent,title,on,action):
     txt.pack(side="left")
     track=tk.Canvas(row,width=33,height=19,bg=row["bg"],highlightthickness=0)
     track.pack(side="right")
-    tint=ACCENT if on else "#444d59"
+    tint=ACCENT if on else "#414e68"
     track.create_line(9,9,24,9,fill=tint,width=15,capstyle="round")
     x=24 if on else 9
-    track.create_oval(x-5,4,x+5,14,fill="#30231c" if on else "#c6cdd6",outline="")
+    track.create_oval(x-5,4,x+5,14,fill="#12322f" if on else "#ced9ee",outline="")
     for w in (row,txt,track):
         w.bind("<Button-1>",lambda _:action())
     row.bind("<space>",lambda _:(action(),"break")[1])

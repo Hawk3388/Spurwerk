@@ -148,8 +148,28 @@ def scale_notes(key):
     return np.isin((np.arange(12)-(key-1)%12)%12,degrees)
 
 
+def expressive_delta(midi, targets, strength, tempo_ms, hop_s, error=None):
+    """Correct note centres. Relax the pull during bends, vibrato and uncertain attacks."""
+    targets = median_filter(targets, size=5, mode="reflect")
+    if strength >= .98:
+        return smooth_correction(targets-midi, tempo_ms, hop_s)
+    # A slow component keeps the centre in tune without flattening small oscillations.
+    from scipy.ndimage import gaussian_filter1d
+    raw = targets-midi
+    centre = gaussian_filter1d(raw, .042/hop_s, mode="nearest")
+    bend = np.abs(midi-median_filter(midi,size=9,mode="nearest"))
+    reliability = 1 - .55*np.clip((bend-.18)/.55,0,1)
+    if error is not None:
+        reliability *= 1 - .65*np.clip((error-.075)/.14,0,1)
+    delta = (centre + strength**2*(raw-centre))*strength*reliability
+    # Leave well centred notes alone and reject implausibly large shifts.
+    delta *= np.clip(np.abs(centre)/.08,0,1)
+    limit = .65 + 3.8*strength**3
+    return smooth_correction(np.clip(delta,-limit,limit), np.maximum(tempo_ms,42-30*strength), hop_s)
+
+
 def correction_plan(voice, key, sources):
-    hz, _, voiced = pitches(voice.asset,voice.start,voice.stop)
+    hz, error, voiced = pitches(voice.asset,voice.start,voice.stop)
     times = voice.offset + np.arange(len(hz))*HOP
     harmony = np.zeros((len(times),12),dtype=np.float32)
     guide = np.full(len(times),np.nan)
@@ -171,14 +191,18 @@ def correction_plan(voice, key, sources):
             j = np.minimum((rel[index]+HARMONY_HOP//2)//HARMONY_HOP,len(hist)-1)
             harmony[index] += hist[j] * 10**(gain/20)
     midi = 69+12*np.log2(np.maximum(1,hz)/440)
-    candidates = np.rint(midi[:,None]).astype(int) + np.arange(-6,7)
-    dist = np.abs(candidates-midi[:,None])
+    # Stabilize target selection around semitone boundaries, separately per phrase.
+    centre = midi.copy()
+    for a,b in runs(voiced):
+        centre[a:b] = median_filter(midi[a:b],size=9,mode="nearest")
+    candidates = np.rint(centre[:,None]).astype(int) + np.arange(-6,7)
+    dist = np.abs(candidates-centre[:,None])
     allowed = scale_notes(key)[candidates%12]
     nearest = np.argmin(np.where(allowed,dist,np.inf),axis=1)
     notes = candidates[np.arange(len(hz)),nearest].astype(float)
     salience = np.take_along_axis(harmony,candidates%12,axis=1)
     peak = harmony.max(axis=1,keepdims=True)
-    evidence = (peak>.01) & (salience>=.45*peak) & (dist<=3.0)
+    evidence = (peak>.01) & (salience>=.45*peak) & (dist<=1.05+1.95*(voice.strength/100)**3)
     if voice.key>=0:
         evidence &= allowed
     local = evidence.any(axis=1) & voiced
@@ -186,15 +210,14 @@ def correction_plan(voice, key, sources):
     notes[local] = candidates[local,np.argmin(score[local],axis=1)]
     # Same octave-nearest rule and five-semitone guard as the original vocal workflow.
     target = np.rint(guide) + 12*np.rint((midi-np.rint(guide))/12)
-    guided = voiced & np.isfinite(target) & (np.abs(target-midi)<=5)
+    guided = voiced & np.isfinite(target) & (np.abs(target-midi)<=1.4+3.6*(voice.strength/100)**2)
     if voice.key>=0:
         guided &= scale_notes(key)[np.nan_to_num(target).astype(int)%12]
     notes[guided] = target[guided]
     delta = np.zeros(len(hz))
     for a,b in runs(voiced):
-        centers = median_filter(notes[a:b],size=5,mode="reflect")
-        correction = (centers-midi[a:b]) * voice.strength/100
-        delta[a:b] = smooth_correction(correction, 38-.32*voice.strength, HOP/RATE)
+        delta[a:b] = expressive_delta(midi[a:b], notes[a:b], voice.strength/100,
+                                      42-.36*voice.strength, HOP/RATE, error[a:b])
     counts = (int((local & ~guided).sum()),int(guided.sum()),int(voiced.sum()))
     return hz, voiced, 2**(delta/12), counts
 

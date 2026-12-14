@@ -45,16 +45,21 @@ class AutoexportTests(unittest.TestCase):
 
     def test_export_passes_edited_timeline_to_processor_and_publishes_atomically(self):
         beat, guide, voice, muted = self.tracks
-        voice = replace(voice, gain=17).with_clips([Clip(voice.asset, 300, 6000, 1000)])
+        voice = replace(voice, gain=17,hall=23,choir=37,strength=62).with_clips([Clip(voice.asset, 300, 6000, 1000)])
         seen = []
         def process(takes, opts, **args):
             self.assertTrue(opts["automatisch"])
+            self.assertTrue(opts["klarer_mix"])
+            self.assertEqual((takes[0]["hall"],takes[0]["choir"],takes[0]["strength"]),(23,37,.62))
             self.assertEqual([(t["name"], t["db"]) for t in takes], [("Audio 1", -3)])
             audio, _ = sf.read(takes[0]["pfad"], dtype="float32")
             np.testing.assert_array_equal(audio[1000:6700], voice.clip[:, 0])
             self.assertFalse(audio[:1000].any() or audio[6700:].any())
-            np.testing.assert_array_equal(sf.read(args["inst_path"], dtype="float32")[0], beat.clip)
-            np.testing.assert_array_equal(sf.read(args["voc_path"], dtype="float32")[0], guide.clip)
+            for name,lane in (("inst_path",beat),("voc_path",guide)):
+                reference=sf.read(args[name],dtype="float32")[0]
+                self.assertGreater(len(reference),RATE)
+                np.testing.assert_array_equal(reference[:RATE],lane.clip)
+                self.assertFalse(reference[RATE:].any())
             seen.append(Path(args["inst_path"]))
             Path(args["output_path"]).write_bytes(b"finished")
         with tempfile.TemporaryDirectory() as folder, patch("autoexport.load_processor") as processor:

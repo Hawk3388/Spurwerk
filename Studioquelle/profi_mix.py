@@ -1,6 +1,7 @@
 """
 Profi-Mix: Deine Stimme rein -> fertiger Song raus.
-
+            if sp.get("room"):
+                d = effekte.space(d[:,None])[:,0]
 Benutzung:
   - Deine Gesangsaufnahme (ohne Musik) auf "Song fertig machen.bat" ziehen, oder
   - python profi_mix.py meine_stimme.wav   (ohne Datei -> Auswahlfenster)
@@ -28,7 +29,8 @@ import numpy as np
 import soundfile as sf
 from scipy import signal
 from scipy.ndimage import maximum_filter1d, median_filter, uniform_filter1d
-from melodie import apply_contour, stable_pitch, smooth_correction
+from melodie import apply_contour, stable_pitch, smooth_correction, expressive_delta
+import effekte
 
 SR = 44100
 BASE = os.path.dirname(os.path.abspath(__file__))
@@ -311,7 +313,7 @@ def detect_bpm(inst_mono):
 
 
 # ----------------------------------------------------------------- Autotune
-def autotune_ratios(f0, voiced, hop_s, scale_pcs, strength, retune_ms, ref_midi=None, tuning=0.0):
+def autotune_ratios(f0, voiced, hop_s, scale_pcs, strength, retune_ms, ref_midi=None, tuning=0.0, error=None):
     """Pro 10-ms-Frame: Faktor, um den die Tonhöhe verschoben werden soll.
     ref_midi: Tonhöhe der Originalstimme (NaN = keine Melodie, schon auf die Stimmung umgerechnet).
     tuning: Stimmung des Songs in Cent gegenüber A=440."""
@@ -330,24 +332,22 @@ def autotune_ratios(f0, voiced, hop_s, scale_pcs, strength, retune_ms, ref_midi=
         prev = None
         notes = np.zeros(e - s)
         for j, m in enumerate(midi[s:e]):
-            own = nearest(m)
             rm = ref_midi[s + j] if ref_midi is not None and s + j < len(ref_midi) else np.nan
             q = m
             if not np.isnan(rm):
                 t = rm + 12 * np.round((m - rm) / 12)  # Melodie des Originals, Oktave mit kleinstem Sprung
                 if t - m > 6:
                     t -= 12
-                if abs(t - m) <= 5:
+                if abs(t - m) <= 1.4 + 3.6*strength**2:
                     q = t
                     melody[s + j] = True
             n = nearest(q)
             if prev is not None and n != prev and abs(q - prev) < 0.65:  # Hysterese: nicht flattern
                 n = prev
             prev = n
-            # Grobe Verschiebung (andere Note) immer ganz, Feinkorrektur mit der Autotune-Stärke
-            notes[j] = n - (1 - strength) * (own - m)
-        notes = median_filter(notes, size=5, mode="reflect")
-        corr[s:e] = smooth_correction(notes - midi[s:e], tempo_f[s:e], hop_s)
+            notes[j] = n
+        corr[s:e] = expressive_delta(midi[s:e], notes, strength, tempo_f[s:e], hop_s,
+                                     None if error is None else error[s:e])
     return 2 ** (corr / 12), corr, melody
 
 
@@ -426,6 +426,10 @@ def regeln_aus_original(o, ref, rf0, rap, rvoiced, tuning, lufs_orig, status):
                        f"({hell:+.1f} dB) -> keine Verzerrung")
         else:
             status("      Regel Hooks: keine sich wiederholende Hook-Silbe gefunden")
+    if o.get("klarer_mix"):
+        o["autotune_tempo_ms"] = max(22, o["autotune_tempo_ms"])
+        o["lufs_max"] = -10
+        return
     o["lufs_max"] = max(o["lufs_max"], -6)
     if laut:
         o["master_saettigung"] = True
@@ -1090,7 +1094,7 @@ def match_level(voc, ref, ride_amount):
     if common.sum() < 5:
         return None
     g_db = 10 * np.log10(r[common].sum() / u[common].sum())
-    d = np.where(common, 10 * np.log10(r / np.maximum(u, 1e-14)) - g_db, 0.0)
+    d = np.where(common, 10 * np.log10(np.maximum(r,1e-14) / np.maximum(u, 1e-14)) - g_db, 0.0)
     w = common.astype(float)
     num, den = uniform_filter1d(d * w, 5), uniform_filter1d(w, 5)  # ~2 s glätten
     ride = np.clip(np.where(den > 0.2, num / np.maximum(den, 1e-9), 0), -6, 6) * ride_amount
@@ -1234,7 +1238,18 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
                     f"{int(a // 60)}:{int(a % 60):02d}-{int(b // 60)}:{int(b % 60):02d}" for a, b in zonen_m) +
                     f" ({len(noten)} Original-Töne erkannt)")
 
+        # Outside hooks, follow only stable notes from the matching passage.
+        guide = None
+        if o.get("klarer_mix"):
+            whole = [(0, n/SR)]
+            guide = np.full(len(rf0), np.nan)
+            for a,b,note in ref_noten(rf0,rap,rvoiced,tuning,whole):
+                if b-a >= 10:
+                    guide[a:b] = note
+            guide[~rvoiced | (rap > .12)] = np.nan
+
         dry = np.zeros(n, np.float32)
+        wet = None
         spur_pegel = []  # (Hüllkurve, dB) für Spuren mit eigener Lautstärke
         for nr, sp in enumerate(spuren):
             user = sp["audio"]
@@ -1291,11 +1306,18 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
                 else:
                     status("      Stimmfarbe passt schon gut zum Original.")
             ratios, corr = np.ones(len(f0)), np.zeros(len(f0))
-            tune = (o["autotune_staerke"] > 0 or o["melodie_wie_original"]) and sp.get("autotune", True)
+            strength = sp.get("strength", o["autotune_staerke"])
+            tune = (strength > 0 or o["melodie_wie_original"]) and sp.get("autotune", True)
             if tune:
                 ref_midi = None
                 if zonen_m:
                     ref_midi = melodie_silben(f0, voiced, noten, zonen_m)
+                if guide is not None:
+                    own = 69 + 12*np.log2(np.maximum(f0,1)/440) - tuning/100
+                    target = np.pad(guide, (0,max(0,len(f0)-len(guide))),constant_values=np.nan)[:len(f0)]
+                    distance = np.abs((target-own+6)%12-6)
+                    close = np.where(voiced & (distance<=1.5), target, np.nan)
+                    ref_midi = close if ref_midi is None else np.where(np.isfinite(ref_midi),ref_midi,close)
                 if o["melodie_wie_original"]:
                     # nur klare, gesungene Stellen des Originals als Melodie verwenden
                     stable = rvoiced & (rap < 0.12)
@@ -1316,8 +1338,8 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
                         if rs.any():  # Rap weicher nachziehen, sonst klingt er abgehackt
                             tempo = np.where(rs, np.maximum(tempo, 15.0), tempo)
                             status(f"      Regel Rap: {rs.sum() * hop_s:.0f} s gerappt erkannt -> dort weicher (15 ms)")
-                    ratios, corr, melody = autotune_ratios(f0, voiced, hop_s, scale, o["autotune_staerke"],
-                                                           tempo, ref_midi, tuning)
+                    ratios, corr, melody = autotune_ratios(f0, voiced, hop_s, scale, strength,
+                                                           tempo, ref_midi, tuning, ap)
                 else:
                     ratios, corr, melody = autotune_natural(f0, voiced, hop_s, scale, o["autotune_staerke"],
                                                             min(o["autotune_tempo_ms"], 60), tuning)
@@ -1358,6 +1380,8 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
                 ref_hier = ref
             user = match_eq(user, ref_hier, o["klang_wie_original"])
             act = np.abs(user) > 1e-4
+            if not act.any():
+                continue
             user *= 0.1 / max(np.sqrt(np.mean(user[act] ** 2)), 1e-5)  # auf ca. -20 dBFS einpegeln
             p = write_tmp(user, tmp, "v2.wav")
             chain = ("deesser=i=0.45:m=0.5:f=0.5:s=o,"
@@ -1368,6 +1392,12 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
             d = np.pad(d, (0, n - len(d)))
             d = match_eq(d, ref_hier, o["klang_wie_original"])  # 2. Durchgang: Rest nach dem Kompressor
             dry += d
+            if sp.get("hall") or sp.get("choir"):
+                fx = effekte.send(d, sp.get("hall", 0), sp.get("choir", 0))[:n]
+                if wet is None:
+                    wet = fx
+                else:
+                    wet += fx
             if sp.get("db"):
                 spur_pegel.append((uniform_filter1d(np.abs(d), int(0.3 * SR)), float(sp["db"])))
                 status(f"      Eigene Lautstärke für diese Spur: {sp['db']:+.1f} dB")
@@ -1439,6 +1469,8 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
             bus, w_db = match_width(bus, ref2)
             status(f"      Stereo-Breite wie im Original (Seitenanteil {w_db:.0f} dB = fast mono)")
 
+        if wet is not None:
+            bus += wet
         status("7/8  Stimme und Beat ausbalancieren ...")
         res = match_level(bus.mean(axis=1), ref, o["lautstaerke_verlauf"])
         extra = "" if not o["stimme_db"] else f", {o['stimme_db']:+.1f} dB extra"

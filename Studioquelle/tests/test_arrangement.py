@@ -77,6 +77,52 @@ class ArrangementTests(unittest.TestCase):
             self.assertEqual(app.tracks[0].channels, 2)
             self.assertIsNone(app.path)
 
+    def test_effect_preset_and_comparison_keep_auto_mix_and_undo(self):
+        from dataclasses import replace
+        app=self.studio
+        voice=replace(app.tracks[0],role="Gesang",gain=13,import_gain=13,auto_mix=True,tune=False)
+        app.reset_project([voice],None)
+        def click(parent,text):
+            for w in parent.winfo_children():
+                if w.winfo_class()=="TButton" and w.cget("text").strip()==text:
+                    w.invoke()
+                    return True
+                if click(w,text):
+                    return True
+            return False
+        self.assertTrue(click(app.side,"Effekte"))
+        self.assertTrue(click(app.side,"Breiter Refrain"))
+        lane,=app.tracks
+        self.assertEqual((lane.hall,lane.choir,lane.auto_mix),(27,45,True))
+        app.edit(dry=True)
+        self.assertTrue(app.tracks[0].dry)
+        app.undo()
+        self.assertIs(app.tracks[0],lane)
+        self.assertTrue(click(app.side,"Stimme"))
+        self.assertTrue(click(app.side,"Natürlich"))
+        self.assertTrue(app.tracks[0].auto_mix)
+        app.edit(tune=False)
+        self.assertFalse(app.tracks[0].auto_mix)
+        self.assertFalse(app.tracks[0].tune)
+        self.assertTrue(app.tracks[0].balance)
+        self.assertEqual(app.tracks[0].gain,0)
+
+    def test_loop_is_bound_to_selection_and_stop_returns_to_start(self):
+        app=self.studio
+        self.mouse("<Button-1>",app.x_at(RATE))
+        self.mouse("<ButtonRelease-1>",app.x_at(3*RATE))
+        with patch("transport.audio_rate",return_value=(RATE,2)), patch("transport.sd.OutputStream"):
+            app.loop_button.invoke()
+            app.play()
+            self.assertEqual(app.transport.loop_start,RATE)
+            app.transport.position=3*RATE-7
+            app.transport.send(np.zeros((12,2),np.float32),12)
+            self.assertEqual(app.transport.location(),RATE+5)
+            app.loop_button.invoke()
+            self.assertIsNone(app.transport.loop_start)
+            app.stop()
+            self.assertEqual(app.cursor,RATE)
+
     def test_snap_at_other_tracks_and_solid_selection(self):
         app, canvas = self.studio,self.studio.board
         app.set_view(RATE//2,4*RATE)

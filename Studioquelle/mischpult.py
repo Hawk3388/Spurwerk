@@ -16,6 +16,7 @@ import soundfile as sf
 
 from stimmen import correct
 import melodie
+import effekte
 
 RATE = 44100
 ROLES = ("Beat", "Gesang", "Keyboard", "Melodievorlage")
@@ -84,6 +85,14 @@ class Track:
     channels: int = 0
     auto_mix: bool = False
     import_gain: float = 0.0
+    hall: int = 0
+    choir: int = 0
+
+    def preview(self):
+        if self.role == "Gesang" and self.auto_mix and not self.dry:
+            return replace(self, tune=True, clarity=True, balance=True, gain=self.gain-self.import_gain,
+                           tuning_mode="music", key=-1)
+        return self
 
     def __post_init__(self):
         if self.channels not in (0,1,2):
@@ -185,6 +194,16 @@ def active_level(audio):
 
 
 def polish(audio):
+    # Bound temporary filter and interpolation buffers on long vocal recordings.
+    if len(audio) > RATE*20:
+        result = np.empty_like(audio)
+        block = RATE*15
+        margin = 32*256
+        for start in range(0,len(audio),block):
+            end = min(start+block,len(audio))
+            lo = max(0,start-margin)
+            result[start:end] = polish(audio[lo:end+margin])[start-lo:end-lo]
+        return result
     # Low-cut, gentle compression with a smoothed gain envelope, then presence.
     filtered = signal.sosfilt(signal.butter(2, 75, "highpass", fs=RATE, output="sos"), audio, axis=0).astype("float32")
     hop = 256
@@ -194,22 +213,21 @@ def polish(audio):
     gain_db = -0.55 * np.maximum(20*np.log10(np.maximum(rms, 1e-7)) + 18, 0)
     envelope = np.interp(np.arange(len(audio)), frames, gaussian_filter1d(gain_db, 2.5))
     presence = signal.sosfilt(signal.butter(2, [2000, 5800], "bandpass", fs=RATE, output="sos"), filtered, axis=0)
-    return ((filtered + .23 * presence) * (10 ** ((envelope + 1.5) / 20))[:, None]).astype("float32")
-
-
-def space(audio):
-    out = audio.copy()
-    for seconds, gain in ((.031, .095), (.049, .072), (.077, .05), (.113, .035), (.171, .02)):
-        shift = round(RATE * seconds)
-        if shift < len(out):
-            out[shift:] += audio[:-shift, ::-1] * gain
-    return out
+    # Reduce harsh sibilants only when the high band dominates a voiced phrase.
+    hiss = signal.sosfilt(signal.butter(2, 5500, "highpass", fs=RATE, output="sos"), filtered, axis=0)
+    bright = np.sqrt(np.add.reduceat(np.mean(hiss*hiss,axis=1),frames) / np.minimum(hop,len(hiss)-frames))
+    ratio = bright/np.maximum(.002,rms)
+    tame = gaussian_filter1d(np.clip((ratio-.45)*.7,0,.33),1.2)
+    reduction = np.interp(np.arange(len(audio)),frames,tame)[:,None]
+    clear = filtered + .18*presence - reduction*hiss
+    return (clear * (10 ** ((envelope + 1.5) / 20))[:, None]).astype("float32")
 
 
 class Mixer:
     def __init__(self):
         self.cache = {}
         self.analysis = {}
+        self.previous = {}
 
     def render(self, tracks):
         owners = {}
@@ -224,7 +242,7 @@ class Mixer:
                 else:
                     runs.append(clip)
             for clip in runs:
-                part = lane.with_clips((clip,))
+                part = lane.with_clips((clip,)).preview()
                 parts.append(part)
                 owners[part] = lane
         tracks = tuple(parts)
@@ -232,6 +250,9 @@ class Mixer:
         solo = any(t.solo for t in musical)
         audible = [t for t in musical if not t.mute and (not solo or t.solo)]
         length = max((t.offset + t.length for t in musical), default=0)
+        for t in audible:
+            if t.role == "Gesang" and not t.dry:
+                length = max(length, t.offset+t.length+effekte.tail(t.hall,t.choir))
         mix = np.zeros((length, 2), dtype="float32")
         backing = [t for t in musical if t.role != "Gesang" and not t.mute]
         beat = [t for t in backing if t.role == "Beat"] or backing
@@ -251,12 +272,12 @@ class Mixer:
                 selected_key = key if t.key == -1 else t.key
                 sources = melodie.context(tracks,t,t.tuning_mode) if t.tune and t.strength else ()
                 signature = (t.asset, t.start, t.stop, selected_key, t.strength if t.tune else 0,
-                             t.clarity, t.room, sources, t.offset if sources else 0, t.key >= 0)
-                entry = self.cache.get(signature)
+                             t.clarity, t.room, t.tuning_mode, sources, t.offset if sources else 0, t.key >= 0)
+                entry = used.get(signature) or self.cache.get(signature) or self.previous.get(signature)
                 if entry is None:
                     counts = (0,0,0)
                     if t.tune and t.strength:
-                        if sources:
+                        if t.tuning_mode == "music":
                             hz, voiced, ratios, counts = melodie.correction_plan(t,selected_key,sources)
                             audio = melodie.apply_contour(audio,hz,voiced,ratios)
                         else:
@@ -264,7 +285,7 @@ class Mixer:
                     if t.clarity:
                         audio = polish(audio)
                     if t.room:
-                        audio = space(audio)
+                        audio = effekte.space(audio)
                     entry = audio, active_level(audio), counts
                 used[signature] = entry
                 audio, level, counts = entry
@@ -273,7 +294,20 @@ class Mixer:
                 if t.balance and level > .0001:
                     target = reference[id(t)] * .9 if reference[id(t)] > .0003 else .11
                     gain *= np.clip(target / level, .25, 4)
+                if t.hall or t.choir:
+                    wet_key = (signature, t.hall, t.choir)
+                    wet = self.cache.get(wet_key)
+                    if wet is None:
+                        wet = self.previous.get(wet_key)
+                    if wet is None:
+                        wet = effekte.send(audio, t.hall, t.choir)
+                    used[wet_key] = wet
+                    mix[t.offset:t.offset+len(wet)] += wet * gain
             mix[t.offset:t.offset+t.length] += audio * gain
+        # Retain the previous wet take for a quick A/B comparison, only while bypassed.
+        dry_assets = {t.asset for t in audible if t.role=="Gesang" and t.dry}
+        self.previous = {k:v for k,v in {**self.previous, **self.cache}.items()
+                         if (k[0][0] if isinstance(k[0], tuple) else k[0]) in dry_assets}
         self.cache = used
         self.analysis = analysis
         if mix.size:
@@ -311,7 +345,7 @@ def save_project(path, tracks):
                     raw.seek(0)
                     with archive.open(member, "w", force_zip64=True) as dest:
                         shutil.copyfileobj(raw, dest, length=1024*1024)
-            archive.writestr("projekt.json", json.dumps({"version": 4, "tracks": entries}, ensure_ascii=False))
+            archive.writestr("projekt.json", json.dumps({"version": 5, "tracks": entries}, ensure_ascii=False))
     atomic_file(path, write)
 
 
@@ -319,7 +353,7 @@ def load_project(path):
     tracks = []
     with ZipFile(path) as archive:
         manifest = json.loads(archive.read("projekt.json"))
-        if manifest.get("version") not in (1, 2, 3, 4):
+        if manifest.get("version") not in (1, 2, 3, 4, 5):
             raise ValueError("Diese Projektversion wird nicht unterstützt.")
         assets = {}
         empty = Asset(np.zeros((1,1), dtype="float32"))
@@ -347,6 +381,7 @@ def load_project(path):
             track = Track(asset=empty, stop=0, **data).with_clips(clips)
             if (track.role not in ROLES or track.tuning_mode not in ("scale", "music")
                     or not 0 <= track.offset or not -1 <= track.key < len(KEYS)
+                    or not all(type(v) is int and 0 <= v <= 100 for v in (track.hall, track.choir))
                     or not 0 <= track.strength <= 100 or not -60 <= track.gain <= 24):
                 raise ValueError("Ungültige Spurdaten im Projekt.")
             tracks.append(track)

@@ -10,7 +10,7 @@ import schnitt
 from mischpult import RATE
 from oberflaeche import ACCENT, COLORS, DARK, EDGE, FIELD, INK, LIGHT, SOFT, button, label
 
-LEFT, ROW, RULER = 172, 88, 32
+LEFT, ROW, RULER = 182, 96, 32
 CLIP_INSET, HEADER_BOTTOM = 6, 27
 SNAP_PIXELS = 8
 
@@ -33,12 +33,10 @@ class Arrangement:
         self.row_tops = (RULER,)
         self.snap_enabled = tk.BooleanVar(master=self.root, value=True)
 
-    def editor_bar(self, editor):
-        bar = tk.Frame(editor, bg=DARK, padx=12, pady=4)
-        bar.pack(fill="x")
+    def editor_bar(self, bar):
         menu_button = tk.Menubutton(bar, text="Bearbeiten  ▾", bg=FIELD, fg=INK, activebackground=EDGE,
                                     activeforeground=INK, font=("Segoe UI", 10), padx=9, pady=4, cursor="hand2")
-        menu_button.pack(side="left")
+        menu_button.pack(side="left",padx=(4,0))
         menu = self.edit_menu = tk.Menu(menu_button, tearoff=False, postcommand=self.menu_state)
         menu_button.configure(menu=menu)
         self.commands = (
@@ -59,17 +57,30 @@ class Arrangement:
         menu.add_command(label="Wiederherstellen", accelerator="Strg+Y", command=self.redo)
         menu.add_separator()
         self.track_commands(menu)
-        tk.Checkbutton(bar, text="Einrasten", variable=self.snap_enabled, bg=DARK, fg=INK,
-                       activebackground=DARK, activeforeground=INK, selectcolor=FIELD,
-                       font=("Segoe UI",10), cursor="hand2", command=self.clear_snap).pack(side="left",padx=(8,0))
-        self.range_label = label(bar, "", 9, SOFT)
+        menu.add_checkbutton(label="An Clipgrenzen einrasten",variable=self.snap_enabled,command=self.clear_snap)
+        snap = tk.Checkbutton(bar, text="Einrasten", variable=self.snap_enabled, bg=bar["bg"], fg=LIGHT,
+                       activebackground=bar["bg"], activeforeground=INK, selectcolor=FIELD,
+                       font=("Segoe UI",10), cursor="hand2", command=self.clear_snap)
+        zoom = tk.Frame(bar, bg=bar["bg"])
+        zoom.pack(side="right")
         for title, action in (("Gesamt", self.fit_project), ("Auswahl", self.fit_selection),
                               ("+", lambda: self.zoom(.5)), ("−", lambda: self.zoom(2))):
-            w = button(bar, title, action, FIELD, INK)
+            w = button(zoom, title, action, FIELD, INK)
             w.configure(padding=(7,3))
             w.pack(side="right", padx=1)
-        label(bar, "Zoom", 9, SOFT).pack(side="right", padx=5)
-        self.range_label.pack(side="left", padx=8)
+        def fit(event):
+            # Leave menu access to all commands on narrow windows.
+            space = event.width - (self.add.winfo_reqwidth()+2*self.undo_btn.winfo_reqwidth()
+                                   +menu_button.winfo_reqwidth()+zoom.winfo_reqwidth()+65)
+            for w in [*self.edit_tools.values(),snap]:
+                space -= w.winfo_reqwidth()+6
+                if space >= 0 and not w.winfo_manager():
+                    w.pack(side="left",before=menu_button,padx=2)
+                if space < 0 and w.winfo_manager():
+                    w.pack_forget()
+        for w in self.edit_tools.values():
+            w.pack_forget()
+        bar.bind("<Configure>",fit)
 
     def menu_state(self):
         for i, (_, _, key, _) in enumerate(self.commands):
@@ -133,6 +144,7 @@ class Arrangement:
         region = self.region
         if action in ("copy", "cut"):
             self.clipboard = schnitt.copy_range(tracks, rows, lo, hi)
+            self.edit_tools["paste"].config(state="normal")
             if action == "copy":
                 self.info(f"{timestamp(hi-lo)} aus {len(rows)} Spur(en) kopiert.")
                 return
@@ -293,13 +305,16 @@ class Arrangement:
     def range_overlay(self):
         c = self.board
         c.delete("selection")
+        for action,w in self.edit_tools.items():
+            enabled = self.clipboard is not None if action=="paste" else bool(self.tracks if action=="split" else self.region)
+            w.config(state="normal" if enabled else "disabled")
         rows = self.selected_rows()
         if not self.region:
-            self.range_label.config(text="Bereich ziehen" if self.tracks else "")
+            self.range_label.config(text="")
             return
         lo,hi = self.region
         value = (f"{lo} – {hi} smp" if hi-lo<RATE*.001 else timestamp(lo)+" – "+timestamp(hi))
-        self.range_label.config(text=value)
+        self.range_label.config(text="Auswahl   "+value+"    /    "+timestamp(hi-lo))
         x1,x2 = max(LEFT,self.x_at(lo)), min(c.winfo_width(),self.x_at(hi))
         if x2 <= x1:
             return
@@ -323,13 +338,17 @@ class Arrangement:
         if end <= start:
             return
         a,b = self.x_at(start), self.x_at(end)
-        colors = {"Beat":"#263b53","Gesang":"#49372e","Keyboard":"#233f3a","Melodievorlage":"#3a3149"}
+        colors = {"Beat":"#19344f","Gesang":"#432f31","Keyboard":"#153c3b","Melodievorlage":"#322a4d"}
         color = "#858d96" if t.mute else COLORS[t.role]
         fill = "#30353b" if t.mute else colors[t.role]
-        c.create_rectangle(a,y+CLIP_INSET,max(a+1,b),bottom,fill=fill,outline=color if selected else EDGE)
-        c.create_rectangle(a+1,y+CLIP_INSET+1,max(a+1,b-1),y+HEADER_BOTTOM,fill=FIELD,outline="")
+        c.create_rectangle(a,y+CLIP_INSET,max(a+1,b-1),bottom,fill=fill,outline="")
+        c.create_rectangle(a,y+CLIP_INSET,max(a+1,b-1),y+HEADER_BOTTOM,
+                           fill="#664139" if selected and t.role=="Gesang" else FIELD if selected else fill,outline="")
+        c.create_line(a,y+CLIP_INSET,b-1,y+CLIP_INSET,fill=color)
+        if b-a>24:
+            c.create_line(a,y+CLIP_INSET,a,bottom,fill=color if selected else EDGE)
         if b-a>35:
-            c.create_text(a+6,y+17,text=(clip.name or t.name)[:max(1,int((b-a-12)/8))],anchor="w",fill=LIGHT,font=("Segoe UI",8),tags="clip_detail")
+            c.create_text(a+6,y+17,text=(clip.name or t.name)[:max(1,int((b-a-12)/8))],anchor="w",fill=LIGHT,font=("Segoe UI",8,"bold"),tags="clip_detail")
         source = clip.start + start-clip.offset
         length = end-start
         n = max(1,min(length, math.ceil(b-a)))

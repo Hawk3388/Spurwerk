@@ -45,6 +45,7 @@ class Transport:
     def __init__(self):
         self.stream = None
         self.mode = ""
+        self.loop_start = None
         self.finished = threading.Event()
         self.blocks = []
         self.position = self.record_start = 0
@@ -56,7 +57,7 @@ class Transport:
         self.trim_latency = 0
         self.has_timing = False
 
-    def begin(self, mix, cursor, output_id, input_id=None, channels=1, monitor=True):
+    def begin(self, mix, cursor, output_id, input_id=None, channels=1, monitor=True, loop=False):
         self.stop()
         self.finished.clear()
         recording = input_id is not None
@@ -65,6 +66,7 @@ class Transport:
         self.audio = output_audio(mix, self.rate, self.out_channels) if listen else None
         self.position = round(cursor * self.rate / RATE)
         self.record_start = cursor
+        self.loop_start = self.position if loop and not recording else None
         self.blocks = []
         self.warning = ""
         self.trim_latency = 0
@@ -89,15 +91,29 @@ class Transport:
 
     def send(self, out, frames):
         audio = self.audio
+        start = self.loop_start
         chunk = audio[self.position:self.position+frames]
-        out.fill(0)
         out[:len(chunk)] = chunk
+        self.position += len(chunk)
+        remaining = frames - len(chunk)
+        if start is not None and 0 <= start < len(audio):
+            if remaining:
+                loop = audio[start:]
+                if remaining <= len(loop):
+                    out[len(chunk):] = loop[:remaining]
+                else:
+                    out[len(chunk):] = loop[np.arange(remaining) % len(loop)]
+                self.position = start + remaining % len(loop)
+            elif self.position >= len(audio):
+                self.position = start
+        else:
+            out[len(chunk):] = 0
+            self.position += remaining
         peaks=np.max(np.abs(out),axis=0)
         self.output_peaks=(peaks[0],peaks[-1])
-        self.position += frames
 
     def output(self, out, frames, times, status):
-        if self.position >= len(self.audio):
+        if self.position >= len(self.audio) and (self.loop_start is None or self.loop_start >= len(self.audio)):
             raise sd.CallbackStop
         self.send(out, frames)
 
