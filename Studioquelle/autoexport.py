@@ -79,8 +79,11 @@ def export_mix(path, tracks, mixer, cached=None, status=lambda message: None):
                                    for t in tracks]
                         extra = Mixer().render(context)[0]
                     processor = load_processor()
+                    # The editor owns the timeline. Neither the combined take nor
+                    # individual tracks or phrases may be moved to match a guide.
                     options = dict(automatisch=True, autotune_tempo_ms=None,
-                                   melodie_stellen="auto", auto_ausrichten=False,
+                                   auto_ausrichten=False, timing_angleichen=False,
+                                   melodie_stellen="auto",
                                    klarer_mix=True, zerr_stellen=[], ballern_stellen=[],
                                    hall=0., klang_wie_original=.48, abschnitt_klang=.35)
                     def render(temp):

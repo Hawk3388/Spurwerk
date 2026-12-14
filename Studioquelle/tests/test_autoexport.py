@@ -1,5 +1,6 @@
 from dataclasses import replace
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 import unittest
@@ -12,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from audacity_import import assign_export_roles
 from autoexport import export_mix
 from mischpult import Asset, Clip, Mixer, RATE, Track, load_project, save_project
+import profi_mix
 
 
 def track(name, hz, channels=1, **options):
@@ -50,6 +52,8 @@ class AutoexportTests(unittest.TestCase):
         def process(takes, opts, **args):
             self.assertTrue(opts["automatisch"])
             self.assertTrue(opts["klarer_mix"])
+            self.assertFalse(opts["auto_ausrichten"])
+            self.assertFalse(opts["timing_angleichen"])
             self.assertEqual((takes[0]["hall"],takes[0]["choir"],takes[0]["strength"]),(23,37,.62))
             self.assertEqual([(t["name"], t["db"]) for t in takes], [("Audio 1", -3)])
             audio, _ = sf.read(takes[0]["pfad"], dtype="float32")
@@ -85,3 +89,47 @@ class AutoexportTests(unittest.TestCase):
             self.assertTrue(np.isfinite(audio).all())
             self.assertGreater(np.max(np.abs(audio - beat.clip)), .02)
             processor.assert_not_called()
+
+    def test_reference_export_keeps_attacks_on_timeline(self):
+        """A guide ahead of one take and behind another must never move either take."""
+        ffmpeg = Path(__file__).resolve().parents[2] / "StudioLaufzeit/ffmpeg/ffmpeg.exe"
+        binary = str(ffmpeg) if ffmpeg.is_file() else shutil.which("ffmpeg")
+        if not binary:
+            self.skipTest("FFmpeg is required for the reference mastering path")
+        frames = 7 * RATE
+        # Isolate the backing on the right so we can measure vocal attacks on the left.
+        beat = np.zeros((frames, 2), np.float32)
+        beat[:, 1] = .055 * np.sin(2*np.pi*110*np.arange(frames)/RATE)
+        beat[RATE//2, 1] = .42
+        ref = np.zeros((frames, 1), np.float32)
+        starts = (RATE, 4*RATE)
+        rng = np.random.default_rng(42)
+        takes = []
+        for i, (start, ms) in enumerate(zip(starts, (100, -120))):
+            time = np.arange(2*RATE) / RATE
+            points = np.arange(0, 2, .057)
+            env = np.interp(time, points, rng.uniform(.35, 1, len(points)))
+            wave = (.2*env*np.sin(2*np.pi*(192+i*42)*time)).astype(np.float32)
+            wave[:400] = rng.uniform(-.24, .24, 400)
+            wave[0] = .8
+            target = start + round(ms*RATE/1000)
+            ref[target:target+len(wave), 0] = wave
+            takes.append(Track(Asset(wave[:,None]), f"Take {i}", "Gesang", len(wave),
+                               offset=start, auto_mix=True, hall=i*22, choir=i*30))
+        tracks = [Track(Asset(beat), "Beat", "Beat", frames),
+                  Track(Asset(ref), "Guide", "Melodievorlage", frames), *takes]
+        preview, _ = Mixer().render(tracks)
+        with tempfile.TemporaryDirectory() as folder, patch.object(profi_mix, "FFMPEG", binary):
+            for suffix in ("wav", "mp3"):
+                with self.subTest(suffix=suffix):
+                    dest = Path(folder) / ("Timing." + suffix)
+                    self.assertEqual(export_mix(dest, tracks, Mixer()), "Referenz-Automix")
+                    audio, rate = sf.read(dest)
+                    self.assertEqual((rate, audio.shape), (RATE, preview.shape))
+                    marker = RATE//2
+                    self.assertEqual(np.argmax(abs(audio[marker-500:marker+500,1])), 500)
+                    for start in starts:
+                        for mix in (preview, audio):
+                            window = abs(mix[start-RATE//4:start+RATE//4, 0])
+                            attack = np.flatnonzero(window > window.max()*.3)[0]
+                            self.assertLessEqual(abs(attack-RATE//4), 2)

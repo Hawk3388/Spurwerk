@@ -1524,7 +1524,8 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
             raise ValueError("Der Mix ist zu leise für eine Lautheitsmessung.")
         gain = ziel - now + 0.4
         for _ in range(3):  # Limiter/Sättigung kosten Lautheit -> nachmessen und nachregeln
-            master = f"{glue},volume={gain:.2f}dB,{sat}alimiter=limit={limit}:attack=3:release=60:level=0"
+            # Compensate lookahead and flush the buffered end of the song.
+            master = f"{glue},volume={gain:.2f}dB,{sat}alimiter=limit={limit}:attack=3:release=60:level=0:latency=1"
             ffmpeg(["-i", mix_path, "-af", master, "-c:a", "pcm_s24le" if output_path else "pcm_s16le", wav])
             ist = loudness(wav)
             if abs(ist - ziel) < 0.3 or gain > ziel - now + 8:
@@ -1588,6 +1589,7 @@ def main():
         opts["hall"] = a.hall
     if a.nicht_ausrichten:
         opts["auto_ausrichten"] = False
+        opts["timing_angleichen"] = False
     if a.eigene_melodie:
         opts["melodie_wie_original"] = False
     if a.eigene_stimmfarbe:
