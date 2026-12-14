@@ -12,17 +12,18 @@ import numpy as np
 import sounddevice as sd
 
 from mischpult import Asset, Clip, KEYS, Mixer, RATE, ROLES, Track, chroma, from_file, load_project, save_project
-from autoexport import export_mix
-from einstellungen import Settings, export_types
+from autoexport import audition, export_mix, export_master
+from einstellungen import Settings, export_types, saved_devices
 import updates
-from transport import Transport, devices, output_audio
+from transport import Transport, devices
+import vorhoeren
 from audacity_import import load_audacity
 
 import melodie
 import schnitt
 from arrangement import Arrangement, CLIP_INSET, HEADER_BOTTOM, LEFT, ROW, RULER, timestamp
 from oberflaeche import (BG, PAPER, INK, SOFT, DARK, GRID, LIGHT, ACCENT, SUB, FIELD,
-                        EDGE, COLORS, ROLE_ICON, Artwork, style, button, label, rule, toggle, dark_titlebar)
+                        EDGE, COLORS, ROLE_ICON, Dropdown, Compare, ExportProgress, Artwork, style, button, label, rule, toggle, dark_titlebar)
 AUDIO = [("Audiodateien", "*.wav *.mp3 *.flac *.ogg *.aif *.aiff *.opus"), ("Alle Dateien", "*.*")]
 PROJECT = [("Spurwerk-Projekt", "*.songstudio")]
 AUDACITY_SUFFIXES = (".aup4", ".aup3", ".aup")
@@ -59,6 +60,11 @@ class Studio(Arrangement):
         self.rendering = False
         self.mix_rev = 0
         self.mix = np.zeros((0, 2), dtype="float32")
+        self.master = None
+        self.listen_mix = self.mix
+        self.original = None
+        self.guides = []
+        self.listen_rev = 0
         self.key = 0
         self.analysis = {}
         self.pending = None
@@ -66,7 +72,7 @@ class Studio(Arrangement):
         self.busy = False
         self.closed = False
         self.init_arrangement()
-        self.input_id = self.output_id = None
+        self.input_id, self.output_id = saved_devices()
         self.channels = 1
         self.listen = True
         self.record_role = "Gesang"
@@ -155,14 +161,12 @@ class Studio(Arrangement):
             brand.create_line(x,17-h/2,x,17+h/2,width=3,capstyle="round",
                               fill=(ACCENT,ACCENT,ACCENT,"#71dbe4","#7ac2ff","#b49aff")[i])
         label(top,"Spurwerk",16,INK,True).pack(side="left",padx=(8,18))
-        self.file_btn=tk.Menubutton(top,text="Datei  ▾",bg=BG,fg=LIGHT,activebackground=FIELD,
-                                    activeforeground=INK,font=("Segoe UI",10),padx=10,pady=5,cursor="hand2")
+        self.file_btn=button(top,"Datei  ▾",None,BG,LIGHT)
         self.file_btn.pack(side="left")
-        files=tk.Menu(self.file_btn,tearoff=False)
-        self.file_btn.configure(menu=files)
-        self.file_menu=files
+        files=self.file_menu=Dropdown(self.file_btn)
         for text,shortcut,action in (("Neu","Strg+N",self.new),("Projekt öffnen …","Strg+O",self.open_project),
                                      ("Speichern","Strg+S",self.save),("Speichern unter …","Strg+Umschalt+S",lambda:self.save(True)),
+                                     ("Exportklang vorhören","",lambda:self.export_dialog(preview=True)),
                                      ("Exportieren …","",self.export_dialog)):
             files.add_command(label=text,accelerator=shortcut,command=action)
         files.add_separator()
@@ -173,6 +177,8 @@ class Studio(Arrangement):
         files.add_command(label="Aufnahme und Eingang …",command=self.record_dialog)
         files.add_command(label="Einstellungen …",accelerator="Strg+,",command=self.settings)
         self.top_actions=tk.Frame(top,bg=BG)
+        self.compare = Compare(self.top_actions, self.transport)
+        self.compare.pack(side="left", padx=(0,12))
         for text,fn,symbol in (("Instrumental laden",lambda:self.import_audio("Beat"),"beat"),
                                ("Speichern",self.save,"save")):
             button(self.top_actions,"  "+text,fn,BG,LIGHT,icon(symbol,"muted")).pack(side="left",padx=2)
@@ -264,12 +270,16 @@ class Studio(Arrangement):
             button(self.board, "  Projekt öffnen", self.open_project, ACCENT, BG, icon("open","dark")),
             button(self.board, "  Instrumental laden", lambda:self.import_audio("Beat"), FIELD, INK, icon("beat")),
             button(self.board, "  Aufnehmen", self.record_dialog, FIELD, INK, icon("record","accent"))]
-        self.board.bind("<Configure>",lambda _:self.draw())
+        self.resize_job = None
+        def resized(_):
+            if self.resize_job is None:
+                self.resize_job = self.board.after_idle(self.draw)
+        self.board.bind("<Configure>", resized)
         self.board.bind("<Button-1>",self.press)
         self.board.bind("<B1-Motion>",self.move)
         self.board.bind("<ButtonRelease-1>",self.release)
         self.board.bind("<Button-3>",self.context_menu)
-        self.track_menu=tk.Menu(self.board,tearoff=False)
+        self.track_menu=Dropdown(self.board)
         self.track_commands(self.track_menu)
         self.board.bind("<MouseWheel>",lambda e:self.board.yview_scroll(-int(e.delta/120),"units"))
         self.board.bind("<Double-Button-1>",self.double_click)
@@ -309,19 +319,14 @@ class Studio(Arrangement):
     def add_menu(self):
         menu=getattr(self,"import_menu",None)
         if menu is None:
-            menu=self.import_menu=tk.Menu(self.add,tearoff=False)
+            menu=self.import_menu=Dropdown(self.add)
             self.track_commands(menu)
             menu.add_separator()
-            rgb=menu.winfo_rgb(menu.cget("background"))
-            icon_tone="dark" if sum(rgb)>3*32768 else "light"
             for role in ROLES:
                 name="Instrumental / Beat" if role=="Beat" else role
-                menu.add_command(label="  "+name,image=self.art.icon(ROLE_ICON[role],icon_tone),compound="left",
+                menu.add_command(label="  "+name,image=self.art.icon(ROLE_ICON[role],"muted"),compound="left",
                                  command=lambda r=role:self.import_audio(r))
-        try:
-            menu.tk_popup(self.add.winfo_rootx(),self.add.winfo_rooty()+self.add.winfo_height())
-        finally:
-            menu.grab_release()
+        menu.open()
 
     def info(self, text):
         self.status.config(text=text)
@@ -389,6 +394,7 @@ class Studio(Arrangement):
         self.drag = None
         self.view_start = min(self.view_start,max(0,self.full_span()-self.span()))
         self.rev += 1
+        self.master = None
         self.refresh()
         self.render()
 
@@ -426,43 +432,70 @@ class Studio(Arrangement):
         self.change(tracks)
 
     def render(self):
-        if self.rendering or self.mix_rev == self.rev:
+        if self.closed or self.rendering or self.mix_rev == self.rev:
             return
         self.rendering = True
         revision, tracks = self.rev, self.tracks
-        transport = self.transport
-        playback = transport.mode == "play"
-        fmt = (transport.rate, transport.out_channels) if playback else None
+        self.compare.right.config(text="Analyse …")
+        def stale():
+            return revision != self.rev or self.closed
+
         def calculate():
-            mix, key = self.mixer.render(tracks)
-            live = output_audio(mix, *fmt) if fmt else None
-            return mix, key, live, dict(self.mixer.analysis)
+            if stale():
+                return None
+            raw, guides, has_voices = vorhoeren.original(tracks)
+            if has_voices:
+                self.results.put((early, raw))
+            result = self.mixer.render(tracks, stale)
+            if stale():
+                return None
+            mix, key = result
+            wet = vorhoeren.monitor(mix, guides, len(raw))
+            return mix, key, wet, raw if has_voices else None, dict(self.mixer.analysis), guides
+
+        def early(raw):
+            if stale():
+                return
+            self.listen_mix, self.original = raw, None
+            self.listen_rev = revision
+            self.start_pending()
+
         def finished(result):
             self.rendering = False
-            if revision != self.rev:
+            if stale():
                 self.render()
                 return
-            self.mix, self.key, live, self.analysis = result
-            self.mix_rev = revision
-            self.total.config(text="/  "+clock(len(self.mix)))
-            if fmt and transport.mode == "play" and fmt == (transport.rate, transport.out_channels):
-                limit = round(self.play_end * transport.rate / RATE) if self.play_end is not None else None
-                transport.audio = live[:limit]
+            self.mix, self.key, self.listen_mix, self.original, self.analysis, self.guides = result
+            self.mix_rev = self.listen_rev = revision
+            self.total.config(text="/  "+clock(len(self.listen_mix)))
+            self.compare.right.config(text="Auto-Tune")
+            if self.transport.mode == "play":
+                self.transport.set_audio(*self.playback_buffers())
+                self.info("Wiedergabe · Original und Auto-Tune direkt vergleichen.")
             self.key_hint()
-            if self.pending:
-                action, self.pending = self.pending, None
-                action()
+            self.start_pending()
+
         def failed(exc):
             self.rendering = False
-            if revision != self.rev:
+            if stale():
                 self.render()
             else:
                 self.pending = None
+                self.compare.right.config(text="Fehler")
                 self.error(exc)
         self.work(calculate, finished, failed)
 
+    def playback_buffers(self):
+        return (self.listen_mix[:self.play_end],
+                self.original[:self.play_end] if self.original is not None else None)
+
+    def start_pending(self):
+        if self.pending:
+            action, self.pending = self.pending, None
+            action()
+
     def ready(self, action):
-        if self.mix_rev == self.rev:
+        if self.listen_rev == self.rev:
             action()
         else:
             self.pending = action
@@ -492,6 +525,7 @@ class Studio(Arrangement):
         tracks = tuple(tracks)
         self.saved = None if import_name else tracks
         self.view_start, self.view_span = 0, None
+        self.compare.set(1)
         self.install(tracks, 0 if tracks else -1, ((),None,0))
         self.info("Projekt geöffnet." if path else "")
 
@@ -569,23 +603,65 @@ class Studio(Arrangement):
             self.info(f"{len(items)} Spur(en) hinzugefügt.")
         self.task("Audiodateien werden eingelesen …", lambda: [from_file(p, role) for p in paths], done)
 
-    def export_dialog(self):
+    def export_dialog(self, preview=False):
         if not self.editable():
             return
         if not any(t.role!="Melodievorlage" and t.clips for t in self.tracks):
             self.info("Für den Export eine Musik- oder Gesangsspur hinzufügen.")
             return
-        formats = export_types()
-        path = filedialog.asksaveasfilename(parent=self.root, title="Mix exportieren", initialdir=self.last_folder,
-                   initialfile=self.project_name(),
-                   filetypes=formats, defaultextension=formats[0][1][1:])
-        if path:
-            tracks, cached = self.tracks, self.mix if self.rev == self.mix_rev else None
-            def progress(message):
-                if message.strip() and not message.lstrip().startswith("→"):
-                    self.results.put((self.info, message.strip()))
-            self.task("Mix wird exportiert …", lambda: export_mix(path, tracks, self.mixer, cached, progress),
-                      lambda mode: self.info(f"{mode} exportiert · {path}"))
+        path = None
+        if not preview:
+            formats = export_types()
+            path = filedialog.asksaveasfilename(parent=self.root, title="Mix exportieren", initialdir=self.last_folder,
+                       initialfile=self.project_name(),
+                       filetypes=formats, defaultextension=formats[0][1][1:])
+            if not path:
+                return
+        self.stop()
+        if preview and self.mix_rev != self.rev:
+            self.info("Auto-Tune wird vorbereitet …")
+            self.pending = lambda: self.export_dialog(preview=True)
+            self.render()
+            return
+        if preview and self.master is not None:
+            self.compare.set(1)
+            self.play()
+            return
+        tracks, cached = self.tracks, self.mix if self.rev == self.mix_rev else None
+        master = self.master
+        guides, length = self.guides, len(self.listen_mix)
+        self.busy = True
+        dialog = ExportProgress(self.root, self.project_name() if preview else Path(path).name, preview)
+        self.info("Exportklang wird vorbereitet …" if preview else "Mix wird exportiert …")
+
+        def progress(value, text):
+            self.results.put((dialog.advance, (value, text)))
+
+        def run():
+            if preview:
+                audio = audition(tracks, self.mixer, cached, progress)
+                return audio, (vorhoeren.monitor(audio, guides, length)
+                               if audio is not None else None)
+            if master is not None:
+                return export_master(path, master, progress)
+            return export_mix(path, tracks, self.mixer, cached, progress=progress)
+
+        def finish(result):
+            self.busy = False
+            dialog.destroy()
+            if isinstance(result, Exception):
+                self.error(result)
+            elif preview:
+                self.master, monitor = result
+                if monitor is not None:
+                    self.listen_mix = monitor
+                    self.compare.right.config(text="Master")
+                self.compare.set(1)
+                self.play()
+            else:
+                self.info(f"{result} exportiert · {path}")
+
+        self.work(run, finish, finish)
 
     def toggle_loop(self):
         if self.transport.mode=="record":
@@ -610,23 +686,25 @@ class Studio(Arrangement):
             self.info("Füge zuerst eine Spur hinzu.")
             return
         def start():
-            if not len(self.mix):
-                self.info("Für die Wiedergabe eine Musik- oder Gesangsspur hinzufügen.")
+            if not len(self.listen_mix):
+                self.info("Eine Spur hinzufügen oder die Melodievorlage zum Mithören einschalten.")
                 return
             self.play_end = self.region[1] if self.region else None
             start_frame = self.cursor
             if self.region:
                 start_frame = self.region[0]
-                if start_frame >= len(self.mix):
+                if start_frame >= len(self.listen_mix):
                     self.info("Die Auswahl liegt hinter dem hörbaren Mix.")
                     return
-            elif start_frame >= len(self.mix):
+            elif start_frame >= len(self.listen_mix):
                 start_frame = 0
             try:
                 self.clear_snap()
-                self.transport.begin(self.mix[:self.play_end], start_frame, self.output_id, loop=self.loop)
+                audio, raw = self.playback_buffers()
+                self.transport.begin(audio, start_frame, self.output_id, loop=self.loop, original=raw)
                 self.play_btn.config(image=self.art.icon("stop","dark"))
-                self.info("Wiedergabe · Änderungen am Stimmklang sind im Mix hörbar.")
+                self.info("Wiedergabe · Original und Auto-Tune direkt vergleichen." if self.mix_rev == self.rev
+                          else "Original läuft · Auto-Tune wird vorbereitet …")
             except Exception as exc:
                 self.error(exc)
         self.ready(start)
@@ -719,6 +797,9 @@ class Studio(Arrangement):
             w.place(x=cx+dx,y=cy+82,anchor="center",width=162,height=42)
 
     def draw(self):
+        if self.resize_job is not None:
+            self.board.after_cancel(self.resize_job)
+            self.resize_job = None
         c=self.board
         c.delete("all")
         left,scale=self.geometry()
@@ -784,13 +865,14 @@ class Studio(Arrangement):
                 c.create_text(left+15,(y+bottom)//2,anchor="w",text="Zum Aufnehmen Startpunkt anklicken und R drücken",
                               fill=SOFT,font=("Segoe UI",10))
             wave_top=y+HEADER_BOTTOM
+            c.create_rectangle(left,y+CLIP_INSET,width,wave_top,fill=SUB,outline="")
             band=(bottom-CLIP_INSET-wave_top)/t.channels
             for ch in range(t.channels):
                 mid=wave_top+band*(ch+.5)
                 c.create_line(left+1,mid,width,mid,fill=GRID)
                 if t.channels==2:
                     c.create_text(left-8,mid,text=("L","R")[ch],fill=SOFT,anchor="e",font=("Segoe UI",9))
-            buttons=((12,"Aus" if t.mute else "Aktiv",not t.mute),) if t.role=="Melodievorlage" else ((12,"Stumm",t.mute),(77,"Solo",t.solo))
+            buttons=((12,"Stumm",not t.monitor_guide),(77,"Aus" if t.mute else "Aktiv",not t.mute)) if t.role=="Melodievorlage" else ((12,"Stumm",t.mute),(77,"Solo",t.solo))
             for x,txt,on in buttons:
                 c.create_rectangle(x,y+58,x+54,y+77,fill=color if on else FIELD,outline=color if on else "#3c4861")
                 c.create_text(x+27,y+67,text=txt,fill=BG if on else LIGHT,font=("Segoe UI",8))
@@ -889,19 +971,16 @@ class Studio(Arrangement):
         t=self.tracks[self.selected]
         header=tk.Frame(p,bg=PAPER)
         header.pack(fill="x")
-        role=tk.Menubutton(header,text=t.role+"  ▾",bg=PAPER,fg=COLORS[t.role],
-                           activebackground=FIELD,activeforeground=INK,relief="flat",cursor="hand2",
-                           font=("Segoe UI",10,"bold"),padx=0,pady=3)
+        role=button(header,t.role+"  ▾",None,PAPER,COLORS[t.role])
+        role.configure(padding=(3,3))
         role.pack(side="left")
-        roles=tk.Menu(role,tearoff=False)
-        role.configure(menu=roles)
+        roles=Dropdown(role)
         for name in ROLES:
             roles.add_command(label=name,command=lambda r=name:self.edit(role=r))
-        menu=tk.Menubutton(header,image=self.art.icon("more","muted"),bg=PAPER,fg=INK,relief="flat",
-                           activebackground=FIELD,cursor="hand2",padx=4)
+        menu=button(header,"",None,PAPER,INK,self.art.icon("more","muted"))
+        menu.configure(padding=(4,3))
         menu.pack(side="right")
-        options=tk.Menu(menu,tearoff=False)
-        menu["menu"]=options
+        options=Dropdown(menu)
         options.add_command(label="Umbenennen …",command=self.rename)
         options.add_command(label="Anfang am Abspielkopf kürzen",command=lambda:self.trim(True))
         options.add_command(label="Ende am Abspielkopf kürzen",command=lambda:self.trim(False))
@@ -912,8 +991,9 @@ class Studio(Arrangement):
         title.bind("<Double-Button-1>",lambda e:self.rename())
         title.pack(anchor="w",pady=(2,9))
         if t.role=="Melodievorlage":
-            self.switch("Vorlage deaktivieren","mute",t)
-            self.explanation("Die Vorlage gibt die Töne vor und bleibt im Mix stumm.")
+            self.switch("Vorlage anhören","monitor_guide",t)
+            self.switch("Tonvorgabe deaktivieren","mute",t)
+            self.explanation("Nur zum Mithören. Die Vorlage wird nie mit exportiert.")
             return
         gain=t.gain-t.import_gain if t.role=="Gesang" and t.auto_mix else t.gain
         base=t.import_gain if t.role=="Gesang" and t.auto_mix else 0
@@ -931,7 +1011,7 @@ class Studio(Arrangement):
             b=button(tabs,text,lambda f=fx:self.show_fx(f),FIELD if chosen else BG,ACCENT if chosen else SOFT)
             b.configure(padding=(9,5))
             b.pack(side="left",expand=True,fill="x")
-        self.switch("Original anhören","dry",t)
+        self.switch("Spur ohne Effekte","dry",t)
         if t.dry:
             self.explanation("Alle Stimmeffekte sind beim Abspielen und Exportieren aus.")
         if self.fx_tab:
@@ -946,6 +1026,8 @@ class Studio(Arrangement):
             button(p,"Effekte zurücksetzen",lambda:self.edit(hall=0,choir=0,room=False),PAPER,SOFT).pack(fill="x",pady=4)
             return
         self.switch("Automix beim Export","auto_mix",t)
+        if t.auto_mix and not t.dry:
+            button(p,"Exportklang vorhören",lambda:self.export_dialog(preview=True),SUB,LIGHT,self.art.icon("compare")).pack(fill="x",pady=3)
         self.section("Tonhöhe")
         presets=tk.Frame(p,bg=SUB,padx=3,pady=3)
         presets.pack(fill="x",pady=(2,7))
@@ -1066,7 +1148,7 @@ class Studio(Arrangement):
                 return
             try:
                 self.clear_snap()
-                self.transport.begin(self.mix,frame,self.output_id,input_id,channels,self.listen)
+                self.transport.begin(self.listen_mix,frame,self.output_id,input_id,channels,self.listen,original=self.original)
             except Exception as exc:
                 self.error(f"{exc}\n\nÜber „Datei → Aufnahme und Eingang“ wählst du das Aufnahmegerät.")
                 return

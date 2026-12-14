@@ -7,6 +7,7 @@ import os
 import shutil
 from pathlib import Path
 import tempfile
+import time
 from zipfile import ZipFile
 
 import numpy as np
@@ -17,6 +18,7 @@ import soundfile as sf
 from stimmen import correct
 import melodie
 import effekte
+from vorhoeren import normalize
 
 RATE = 44100
 ROLES = ("Beat", "Gesang", "Keyboard", "Melodievorlage")
@@ -87,6 +89,7 @@ class Track:
     import_gain: float = 0.0
     hall: int = 0
     choir: int = 0
+    monitor_guide: bool = False
 
     def preview(self):
         if self.role == "Gesang" and self.auto_mix and not self.dry:
@@ -229,7 +232,7 @@ class Mixer:
         self.analysis = {}
         self.previous = {}
 
-    def render(self, tracks):
+    def render(self, tracks, stale=lambda: False):
         owners = {}
         parts = []
         for lane in tracks:
@@ -258,14 +261,19 @@ class Mixer:
         beat = [t for t in backing if t.role == "Beat"] or backing
         key = music_key(beat)
         # Keep the musical reference when a vocal is soloed for comparison.
-        for t in backing:
-            mix[t.offset:t.offset+t.length] += t.clip * (10 ** (t.gain/20))
+        if any(t.role == "Gesang" and t.balance and not t.dry for t in audible):
+            for t in backing:
+                gain = 10 ** (t.gain/20)
+                mix[t.offset:t.offset+t.length] += t.clip if gain == 1 else t.clip * gain
         reference = {id(t): active_level(mix[t.offset:t.offset+t.length])
                      for t in audible if t.role == "Gesang" and t.balance and not t.dry}
-        mix.fill(0)
+        if reference:
+            mix.fill(0)
         used = {}
         analysis = {}
         for t in audible:
+            if stale():
+                return None
             audio = t.clip
             gain = 10 ** (t.gain/20)
             if t.role == "Gesang" and not t.dry:
@@ -303,27 +311,49 @@ class Mixer:
                         wet = effekte.send(audio, t.hall, t.choir)
                     used[wet_key] = wet
                     mix[t.offset:t.offset+len(wet)] += wet * gain
-            mix[t.offset:t.offset+t.length] += audio * gain
+            mix[t.offset:t.offset+t.length] += audio if gain == 1 else audio * gain
         # Retain the previous wet take for a quick A/B comparison, only while bypassed.
         dry_assets = {t.asset for t in audible if t.role=="Gesang" and t.dry}
         self.previous = {k:v for k,v in {**self.previous, **self.cache}.items()
                          if (k[0][0] if isinstance(k[0], tuple) else k[0]) in dry_assets}
         self.cache = used
         self.analysis = analysis
-        if mix.size:
-            mix *= min(1.0, .98 / max(.001, float(np.max(np.abs(mix)))))
-        return mix, key
+        return normalize(mix), key
+
+
+def retry_file(operation):
+    # Explorer, sync clients and virus scanners can briefly hold a new file.
+    for delay in (.04, .08, .16, .32, .64, 1., 1., None):
+        try:
+            return operation()
+        except OSError as exc:
+            if delay is None or not (isinstance(exc, PermissionError) or getattr(exc, "winerror", 0) in (32, 33)):
+                raise
+            time.sleep(delay)
 
 
 def atomic_file(path, write):
     path = Path(path)
-    fd, temp = tempfile.mkstemp(prefix=".songstudio-", suffix=path.suffix, dir=path.parent)
-    os.close(fd)
+    # Keep incomplete media out of the directory watched by music players.
+    # A private directory on the same volume also allows an atomic rename.
+    folder = Path(tempfile.mkdtemp(prefix=".spurwerk-", dir=path.parent))
+    temp = folder / ("ausgabe" + path.suffix)
     try:
-        write(temp)
-        os.replace(temp, path)
+        write(str(temp))
+        try:
+            retry_file(lambda: os.replace(temp, path))
+        except OSError as exc:
+            if isinstance(exc, PermissionError) or getattr(exc, "winerror", 0) in (32, 33):
+                raise PermissionError(f"„{path.name}“ konnte nicht gespeichert werden. "
+                                      "Schließe die Datei in anderen Programmen oder wähle einen anderen Namen.") from exc
+            raise
     finally:
-        Path(temp).unlink(missing_ok=True)
+        # Cleanup must never mask an encoder error or invalidate a completed export.
+        try:
+            retry_file(lambda: temp.unlink(missing_ok=True))
+            retry_file(folder.rmdir)
+        except OSError:
+            pass
 
 
 def save_project(path, tracks):

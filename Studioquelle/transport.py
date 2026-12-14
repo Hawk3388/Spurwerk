@@ -1,5 +1,7 @@
 """Abspielen und Overdubs über den gewählten Windows-Audioeingang."""
 import threading
+from math import gcd
+from scipy import signal
 
 import numpy as np
 import sounddevice as sd
@@ -41,9 +43,44 @@ def output_audio(mix, rate, channels):
     return resample(audio, RATE, rate)
 
 
+class DeviceAudio:
+    """Read device-rate slices without resampling minutes of audio on the UI thread."""
+    def __init__(self, audio, rate, channels):
+        self.audio = audio
+        self.channels = channels
+        unit = gcd(rate, RATE)
+        self.up, self.down = rate // unit, RATE // unit
+        self.length = (len(audio)*self.up + self.down-1)//self.down
+        if self.up != self.down:
+            size = max(self.up, self.down)
+            self.filter = signal.firwin(20*size+1, 1/size, window=("kaiser", 5.)).astype("float32")
+
+    def __len__(self):
+        return self.length
+
+    def __getitem__(self, span):
+        start, stop, _ = span.indices(self.length)
+        # Aligned input blocks keep the same filter phase at every callback,
+        # including after a loop. Include the FIR halo on both sides.
+        if self.up == self.down:
+            block = self.audio[start:stop]
+        elif stop <= start:
+            block = self.audio[:0]
+        else:
+            pad = (10*max(self.up, self.down) + self.up*self.down-1)//(self.up*self.down)
+            first = max(0, start//self.up - pad)
+            last = (stop+self.up-1)//self.up + pad
+            src = self.audio[first*self.down:last*self.down]
+            block = signal.resample_poly(src, self.up, self.down, axis=0, window=self.filter)
+            block = block[start-first*self.up:stop-first*self.up]
+        return block if self.channels == 2 else block.mean(axis=1, keepdims=True)
+
+
 class Transport:
     def __init__(self):
         self.stream = None
+        self.sources = (None, None)
+        self.blend = self.current_blend = 1.
         self.mode = ""
         self.loop_start = None
         self.finished = threading.Event()
@@ -57,13 +94,34 @@ class Transport:
         self.trim_latency = 0
         self.has_timing = False
 
-    def begin(self, mix, cursor, output_id, input_id=None, channels=1, monitor=True, loop=False):
+    @property
+    def audio(self):
+        return self.sources[0]
+
+    @audio.setter
+    def audio(self, value):
+        self.sources = (value, None)
+
+    def set_audio(self, mix, original=None):
+        def device(audio):
+            if self.rate == RATE and self.out_channels == 2:
+                return audio
+            return DeviceAudio(audio, self.rate, self.out_channels)
+        if original is not None and len(original) != len(mix):
+            raise ValueError("Die Vergleichsspuren müssen gleich lang sein.")
+        if self.mode == "play" and self.sources[1] is None and original is not None:
+            self.current_blend = 0.
+        self.sources = (device(mix), device(original) if original is not None else None)
+
+    def begin(self, mix, cursor, output_id, input_id=None, channels=1, monitor=True, loop=False, original=None):
         self.stop()
         self.finished.clear()
         recording = input_id is not None
         listen = not recording or (monitor and len(mix) > cursor)
         self.rate, self.out_channels = audio_rate(input_id, output_id, channels, listen)
-        self.audio = output_audio(mix, self.rate, self.out_channels) if listen else None
+        self.current_blend = self.blend
+        if listen:
+            self.set_audio(mix, original)
         self.position = round(cursor * self.rate / RATE)
         self.record_start = cursor
         self.loop_start = self.position if loop and not recording else None
@@ -90,25 +148,45 @@ class Transport:
             raise
 
     def send(self, out, frames):
-        audio = self.audio
+        audio, original = self.sources
         start = self.loop_start
-        chunk = audio[self.position:self.position+frames]
-        out[:len(chunk)] = chunk
-        self.position += len(chunk)
-        remaining = frames - len(chunk)
-        if start is not None and 0 <= start < len(audio):
-            if remaining:
-                loop = audio[start:]
-                if remaining <= len(loop):
-                    out[len(chunk):] = loop[:remaining]
-                else:
-                    out[len(chunk):] = loop[np.arange(remaining) % len(loop)]
-                self.position = start + remaining % len(loop)
-            elif self.position >= len(audio):
+        target = self.blend
+        if start is not None and not 0 <= start < len(audio):
+            start = None
+        done = 0
+        while done < frames:
+            if self.position >= len(audio):
+                if start is None:
+                    out[done:] = 0
+                    self.position += frames-done
+                    break
                 self.position = start
-        else:
-            out[len(chunk):] = 0
-            self.position += remaining
+            count = min(frames-done, len(audio)-self.position)
+            section = slice(self.position, self.position+count)
+            chunk = out[done:done+count]
+            if original is None or self.current_blend == target == 1:
+                chunk[:] = audio[section]
+            elif self.current_blend == target == 0:
+                chunk[:] = original[section]
+            else:
+                dry = original[section]
+                delta = target - self.current_blend
+                if delta:
+                    ramp = np.minimum(1., np.arange(1, count+1, dtype=np.float32) / (.012*self.rate*abs(delta)))
+                    weight = self.current_blend + delta*ramp[:,None]
+                    self.current_blend = target if ramp[-1] == 1 else float(weight[-1,0])
+                else:
+                    weight = target
+                chunk[:] = dry + (audio[section]-dry)*weight
+            done += count
+            self.position += count
+            if start is not None and self.position == len(audio):
+                self.position = start
+                # Very short loops can repeat many times within a device block.
+                if count == len(audio)-start and self.current_blend == target and frames-done >= count:
+                    repeat = (frames-done)//count
+                    out[done:done+repeat*count].reshape(repeat,count,-1)[:] = chunk
+                    done += repeat*count
         peaks=np.max(np.abs(out),axis=0)
         self.output_peaks=(peaks[0],peaks[-1])
 

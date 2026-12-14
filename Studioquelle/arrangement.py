@@ -8,10 +8,10 @@ import numpy as np
 
 import schnitt
 from mischpult import RATE
-from oberflaeche import ACCENT, COLORS, DARK, EDGE, FIELD, INK, LIGHT, SOFT, button, label
+from oberflaeche import Dropdown, ACCENT, COLORS, DARK, EDGE, FIELD, INK, LIGHT, SOFT, button, label
 
 LEFT, ROW, RULER = 182, 96, 32
-CLIP_INSET, HEADER_BOTTOM = 6, 27
+CLIP_INSET, HEADER_BOTTOM = 1, 21
 SNAP_PIXELS = 8
 
 
@@ -34,11 +34,9 @@ class Arrangement:
         self.snap_enabled = tk.BooleanVar(master=self.root, value=True)
 
     def editor_bar(self, bar):
-        menu_button = tk.Menubutton(bar, text="Bearbeiten  ▾", bg=FIELD, fg=INK, activebackground=EDGE,
-                                    activeforeground=INK, font=("Segoe UI", 10), padx=9, pady=4, cursor="hand2")
+        menu_button = button(bar, "Bearbeiten  ▾", None, FIELD, INK)
         menu_button.pack(side="left",padx=(4,0))
-        menu = self.edit_menu = tk.Menu(menu_button, tearoff=False, postcommand=self.menu_state)
-        menu_button.configure(menu=menu)
+        menu = self.edit_menu = Dropdown(menu_button, self.menu_state)
         self.commands = (
             ("Alles auswählen", "Strg+A", "a", self.select_all),
             ("Kopieren", "Strg+C", "c", lambda: self.range_edit("copy")),
@@ -120,10 +118,7 @@ class Arrangement:
             self.cursor, self.region = self.selection_frame(x),None
             self.inspector()
             self.draw()
-        try:
-            menu.tk_popup(event.x_root,event.y_root)
-        finally:
-            menu.grab_release()
+        menu.tk_popup(event.x_root,event.y_root)
 
     def selected_rows(self):
         return self.rows or ((self.selected,) if self.selected >= 0 else ())
@@ -337,7 +332,7 @@ class Arrangement:
                 if b <= a:
                     continue
                 c.create_rectangle(a,top,b,bottom,fill="#385c83",outline="",tags="selection")
-                c.create_rectangle(a,top,b,y+HEADER_BOTTOM,fill="#304c68",outline="",tags="selection")
+                c.create_rectangle(a,top,b,y+HEADER_BOTTOM,fill="#2465ab",outline="",tags="selection")
         # Keep names and sample traces in front during both dragging and repainting.
         c.tag_raise("clip_detail")
 
@@ -358,7 +353,7 @@ class Arrangement:
         if b-a>24:
             c.create_line(a,y+CLIP_INSET,a,bottom,fill=color if selected else EDGE)
         if b-a>35:
-            c.create_text(a+6,y+17,text=(clip.name or t.name)[:max(1,int((b-a-12)/8))],anchor="w",fill=LIGHT,font=("Segoe UI",8,"bold"),tags="clip_detail")
+            c.create_text(a+6,y+(CLIP_INSET+HEADER_BOTTOM)/2,text=(clip.name or t.name)[:max(1,int((b-a-12)/8))],anchor="w",fill=LIGHT,font=("Segoe UI",8,"bold"),tags="clip_detail")
         source = clip.start + start-clip.offset
         length = end-start
         n = max(1,min(length, math.ceil(b-a)))
@@ -374,9 +369,9 @@ class Arrangement:
             xs = np.linspace(a,b,len(samples),endpoint=False)
             for i,mid in enumerate(mids):
                 channel = samples[:,min(i,samples.shape[1]-1)]
-                points = list(zip(xs,mid-np.clip(channel,-1,1)*(band/2-2)))
+                points = np.column_stack((xs,mid-np.clip(channel,-1,1)*(band/2-1)))
                 if len(points)>1:
-                    c.create_line(points,fill=color,tags="clip_detail")
+                    c.create_line(points.ravel().tolist(),fill=color,tags="clip_detail")
                 else:
                     c.create_oval(a-1,points[0][1]-1,a+1,points[0][1]+1,fill=color,outline="",tags="clip_detail")
             return
@@ -392,9 +387,10 @@ class Arrangement:
         xs = np.linspace(a,b,n)
         for i,mid in enumerate(mids):
             channel = amp[:,min(i,amp.shape[1]-1)]
-            heights = np.clip(channel**.70,0,1)*(band/2-2)
+            heights = np.clip(channel**.54,0,1)*(band/2-1)
             if n>1:
-                c.create_polygon(list(zip(xs,mid-heights))+list(zip(xs[::-1],mid+heights[::-1])),fill=color,outline="",tags="clip_detail")
+                points = np.column_stack((np.concatenate((xs,xs[::-1])), np.concatenate((mid-heights,mid+heights[::-1]))))
+                c.create_polygon(points.ravel().tolist(),fill=color,outline="",tags="clip_detail")
             c.create_line(a,mid,b,mid,fill=color,tags="clip_detail")
 
     def row_at(self, y):
@@ -421,7 +417,7 @@ class Arrangement:
             for ch in range(channels):
                 mid = top+(ch+.5)*band
                 amp = np.array([v[ch] for _,v in visible]+[visible[-1][1][ch]])
-                heights = np.clip(amp**.70,0,1)*(band/2-2)
+                heights = np.clip(amp**.54,0,1)*(band/2-1)
                 self.board.create_polygon(list(zip(xs,mid-heights))+list(zip(xs[::-1],mid+heights[::-1])),
                                           fill="#ffaba8",outline="",tags="cursor")
         self.board.create_line(a,bottom,b,bottom,fill="#f37873",width=2,tags="cursor")
@@ -443,6 +439,7 @@ class Arrangement:
             return
         if i >= len(self.tracks):
             return
+        old_rows = self.selected_rows()
         old = self.selected
         self.selected = i
         t = self.tracks[i]
@@ -454,18 +451,32 @@ class Arrangement:
                 self.rows = (i,)
             if 57 <= dy <= 78:
                 if 12 <= event.x <= 67:
-                    self.edit(mute=not t.mute)
+                    if t.role == "Melodievorlage":
+                        self.edit(monitor_guide=not t.monitor_guide)
+                    else:
+                        self.edit(mute=not t.mute)
                     return
-                if 77 <= event.x <= 132 and t.role != "Melodievorlage":
-                    self.edit(solo=not t.solo)
+                if 77 <= event.x <= 132:
+                    if t.role == "Melodievorlage":
+                        self.edit(mute=not t.mute)
+                    else:
+                        self.edit(solo=not t.solo)
                     return
+            self.stop(reveal=False)
+            clips = [clip for row in self.rows for clip in self.tracks[row].clips]
+            self.region = None
+            if clips:
+                self.cursor = min(clip.offset for clip in clips)
+                self.region = (self.cursor, max(clip.end for clip in clips))
+                if len(self.rows) == 1:
+                    self.drag = ("lane", i, event.x, self.geometry()[1])
         else:
             self.stop(reveal=False)
             j,clip = self.clip_at(i, frame)
             if clip and CLIP_INSET <= dy < HEADER_BOTTOM and not event.state & 1:
                 self.rows = (i,)
-                self.region = None
-                self.cursor = self.selection_frame(event.x)
+                self.region = (clip.offset, clip.end)
+                self.cursor = clip.offset
                 self.drag = ("clip", i, j, frame)
             else:
                 frame = self.selection_frame(event.x)
@@ -482,7 +493,11 @@ class Arrangement:
                 self.update_range(anchor_row, i, anchor, frame)
         if old != i:
             self.inspector()
-        self.draw()
+        if old_rows != self.selected_rows():
+            self.draw()
+        else:
+            self.range_overlay()
+            self.mark_cursor()
         if self.drag and self.drag[0]=="range":
             self.snap_guide(event.x)
 
@@ -495,6 +510,10 @@ class Arrangement:
         if not self.drag:
             return
         kind, i, anchor, initial = self.drag
+        if kind == "lane":
+            target = max(0, self.cursor + round((event.x-anchor)/initial))
+            self.move_guide(i, target)
+            return
         if event.x < LEFT or event.x >= self.board.winfo_width()-1:
             self.scroll_time("scroll", -1 if event.x < LEFT else 1, "units")
         x = max(LEFT,min(self.board.winfo_width()-1,event.x))
@@ -509,10 +528,13 @@ class Arrangement:
             t = self.tracks[i]
             clip = t.clips[anchor]
             target = schnitt.move_clip(t,anchor,clip.offset+frame-initial).clips[anchor].offset
-            x = self.x_at(target)
-            self.board.delete("move")
-            self.board.create_line(x,self.row_tops[i],x,self.row_tops[i+1],fill=ACCENT,width=2,tags="move")
-            self.info("Clipbeginn  " + timestamp(target))
+            self.move_guide(i, target)
+
+    def move_guide(self, row, target):
+        x = self.x_at(target)
+        self.board.delete("move")
+        self.board.create_line(x,self.row_tops[row],x,self.row_tops[row+1],fill=ACCENT,width=2,tags="move")
+        self.info("Beginn  " + timestamp(target))
 
     def release(self, event):
         if not self.drag:
@@ -520,16 +542,27 @@ class Arrangement:
         kind, i, anchor, initial = self.drag
         if kind == "range":
             self.move(event)
+            old_span = self.span()
             self.drag = None
-            self.draw()
+            if self.span() != old_span:
+                self.draw()
         else:
             t = self.tracks[i]
-            frame = self.frame_at(max(LEFT,min(self.board.winfo_width()-1,event.x)))
-            moved = schnitt.move_clip(t,anchor,t.clips[anchor].offset+frame-initial)
+            moved = t
+            if kind == "lane":
+                if abs(event.x - anchor) >= 3:
+                    delta = max(-self.cursor, round((event.x - anchor)/initial))
+                    moved = t.with_clips(replace(c, offset=c.offset+delta) for c in t.clips)
+                    region = (moved.clips[0].offset, moved.clips[-1].end)
+            elif abs(event.x-self.x_at(initial)) >= 3:
+                frame = self.frame_at(max(LEFT,min(self.board.winfo_width()-1,event.x)))
+                moved = schnitt.move_clip(t,anchor,t.clips[anchor].offset+frame-initial)
+                clip = moved.clips[anchor]
+                region = (clip.offset, clip.end)
             if moved is not t:
                 tracks = list(self.tracks)
                 tracks[i] = moved
-                self.change(tracks,i,location=((i,),None,moved.clips[anchor].offset))
+                self.change(tracks,i,location=((i,),region,region[0]))
         self.drag = None
         self.board.delete("move")
 

@@ -30,15 +30,50 @@ def timeline(tracks, length, channels, use_gain):
     return audio
 
 
-def export_mix(path, tracks, mixer, cached=None, status=lambda message: None):
+def export_master(path, master, progress):
+    """Reuse the 24-bit master that was auditioned, including its exact gain."""
+    progress(20, "Master übernehmen")
+    if Path(path).suffix.lower() == ".wav":
+        export(path, master)
+    elif Path(path).suffix.lower() == ".mp3":
+        with tempfile.TemporaryDirectory(prefix="spurwerk-master-") as folder:
+            wav = str(Path(folder) / "master.wav")
+            sf.write(wav, master, RATE, subtype="PCM_24")
+            progress(60, "MP3 kodieren")
+            atomic_file(path, lambda temp: load_processor().ffmpeg(
+                ["-i", wav, "-c:a", "libmp3lame", "-b:a", "320k", temp]))
+    else:
+        raise ValueError("Bitte WAV oder MP3 als Dateiendung wählen.")
+    progress(100, "Export abgeschlossen")
+    return "Referenz-Automix"
+
+
+def audition(tracks, mixer, cached, progress):
+    with tempfile.TemporaryDirectory(prefix="spurwerk-preview-") as folder:
+        wav = Path(folder) / "preview.wav"
+        mode = export_mix(wav, tracks, mixer, cached, progress=progress)
+        if mode == "Referenz-Automix":
+            return sf.read(wav, dtype="float32", always_2d=True)[0]
+    return None
+
+
+def export_mix(path, tracks, mixer, cached=None, status=lambda message: None, progress=lambda value, text: None):
     if Path(path).suffix.lower() not in (".mp3", ".wav"):
         raise ValueError("Bitte WAV oder MP3 als Dateiendung wählen.")
     musical = [t for t in tracks if t.role != "Melodievorlage" and t.clips]
     solo = any(t.solo for t in musical)
     audible = [t for t in musical if not t.mute and (not solo or t.solo)]
     takes = [t for t in audible if t.role == "Gesang" and t.auto_mix and not t.dry]
+    def write_mix():
+        progress(20, "Spuren mischen")
+        audio = cached if cached is not None else mixer.render(tracks)[0]
+        progress(75, "Audiodatei schreiben")
+        export(path, audio)
+        progress(100, "Export abgeschlossen")
+
+    progress(3, "Spuren vorbereiten")
     if not takes:
-        export(path, cached if cached is not None else mixer.render(tracks)[0])
+        write_mix()
         return "Spurmix"
 
     length = max(t.clips[-1].end for t in musical)
@@ -89,12 +124,14 @@ def export_mix(path, tracks, mixer, cached=None, status=lambda message: None):
                     def render(temp):
                         processor.process(inputs, options, extra_vocals=extra, out_name="Mix",
                                           inst_path=str(folder / "musik.wav"), voc_path=str(folder / "vorlage.wav"),
-                                          output_path=temp, brackets=False, status=status)
+                                          output_path=temp, brackets=False, status=status, progress=progress)
+                        progress(99, "Datei speichern")
                     atomic_file(path, render)
+                    progress(100, "Export abgeschlossen")
                     return "Referenz-Automix"
 
     # No usable vocal reference, or only a short fragment. The editor's tuner
     # can also follow the instrumental, and supports solo takes and short clips.
     status("Automix · Tonhöhe und Gesangspegel werden im Spurmix abgestimmt …")
-    export(path, cached if cached is not None else mixer.render(tracks)[0])
+    write_mix()
     return "Gesangs-Automix"

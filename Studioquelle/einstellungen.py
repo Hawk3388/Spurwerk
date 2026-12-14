@@ -1,6 +1,9 @@
 """Spurwerk preferences and update dialog."""
 from pathlib import Path
 import sys
+import json
+from sounddevice import PortAudioError
+from transport import devices
 from threading import Event
 import tkinter as tk
 from tkinter import ttk
@@ -22,6 +25,27 @@ def export_types():
     except (OSError, UnicodeError):
         pass
     return EXPORT_TYPES
+
+
+DEVICE_FILE = updates.APP_DATA / "audio.json"
+
+
+def device_choices():
+    available = devices()
+    return [[(None, "Systemstandard")] + [(i, name) for i, name, info in available
+                                         if info["max_" + kind + "_channels"] > 0]
+            for kind in ("input", "output")]
+
+
+def saved_devices():
+    try:
+        names = json.loads(DEVICE_FILE.read_text(encoding="utf-8"))
+        if isinstance(names, list) and len(names) == 2:
+            return tuple(next((i for i, name in options if name == saved), None)
+                         for options, saved in zip(device_choices(), names))
+    except (OSError, ValueError, RuntimeError, PortAudioError):
+        pass
+    return None, None
 
 
 class Settings(tk.Toplevel):
@@ -50,6 +74,28 @@ class Settings(tk.Toplevel):
         self.format.pack(side="right", padx=(22, 0))
         self.format.bind("<<ComboboxSelected>>", self.save_format)
 
+        audio = tk.Frame(self, bg=PAPER, padx=18, pady=14)
+        audio.pack(fill="x", pady=(12, 0))
+        label(audio, "Audiogeräte", 11, INK, True).pack(anchor="w")
+        self.selectors = []
+        try:
+            self.options = device_choices()
+        except Exception:
+            self.options = []
+            label(audio, "Geräteliste nicht verfügbar", 10, SOFT).pack(anchor="w")
+        for caption, options, current in zip(("Eingang", "Ausgang"), self.options,
+                                             (studio.input_id, studio.output_id)):
+            row = tk.Frame(audio, bg=PAPER)
+            row.pack(fill="x", pady=(8, 0))
+            label(row, caption, 10, LIGHT).pack(side="left")
+            box = ttk.Combobox(row, state="readonly", width=48, font=("Segoe UI", 10),
+                               values=[name for _, name in options])
+            box.current(next((n for n, (i, _) in enumerate(options) if i == current), 0))
+            box.pack(side="right", padx=(16, 0))
+            box.bind("<<ComboboxSelected>>", self.save_devices)
+            self.selectors.append(box)
+        label(audio, "Für Aufnahmen mit Begleitung denselben Treibertyp wählen.", 9, SOFT).pack(anchor="w", pady=(8,0))
+
         card = tk.Frame(self, bg=PAPER, padx=18, pady=18)
         card.pack(fill="x", pady=(12, 0))
         title = tk.Frame(card, bg=PAPER)
@@ -74,6 +120,16 @@ class Settings(tk.Toplevel):
         self.geometry(f"+{max(0,x)}+{max(0,y)}")
         self.grab_set()
         self.action.focus_set()
+
+    def save_devices(self, _):
+        selected = [options[box.current()] for options, box in zip(self.options, self.selectors)]
+        self.studio.input_id, self.studio.output_id = [i for i, _ in selected]
+        try:
+            DEVICE_FILE.parent.mkdir(parents=True, exist_ok=True)
+            data = json.dumps([name for _, name in selected])
+            atomic_file(DEVICE_FILE, lambda temp: Path(temp).write_text(data, encoding="utf-8"))
+        except OSError:
+            self.status.config(text="Die Geräteauswahl gilt nur für diese Sitzung.")
 
     def save_format(self, _):
         extension = EXPORT_TYPES[self.format.current()][1][1:]

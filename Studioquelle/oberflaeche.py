@@ -111,6 +111,172 @@ def style(root):
         root.option_add("*Menu.font",("Segoe UI",10))
 
 
+class Dropdown(tk.Menu):
+    """Use Tk's command/shortcut model and draw the same menu on every platform."""
+    def __init__(self, anchor, prepare=None):
+        super().__init__(anchor, tearoff=False)
+        self.prepare = prepare
+        self.popup = None
+        if isinstance(anchor, ttk.Button):
+            anchor.configure(command=self.open)
+            anchor.bind("<Down>", lambda _: self.open())
+
+    def open(self):
+        w = self.master
+        self.tk_popup(w.winfo_rootx(), w.winfo_rooty()+w.winfo_height()+5)
+
+    def tk_popup(self, x, y):
+        if self.prepare:
+            self.prepare()
+        if self.popup:
+            self.dismiss()
+        win = self.popup = tk.Toplevel(self.master, bg=EDGE, padx=1, pady=1)
+        win.withdraw()
+        win.overrideredirect(True)
+        win.transient(self.master.winfo_toplevel())
+        panel = tk.Frame(win, bg=PAPER, padx=5, pady=5)
+        panel.pack()
+        self.rows = {}
+        self.current = None
+        for i in range(self.index("end")+1):
+            if self.type(i) == "separator":
+                tk.Frame(panel, bg=EDGE, height=1).pack(fill="x", padx=8, pady=4)
+                continue
+            enabled = self.entrycget(i, "state") != "disabled"
+            row = tk.Frame(panel, bg=PAPER, padx=10, pady=5, cursor="hand2" if enabled else "")
+            row.pack(fill="x")
+            text = self.entrycget(i,"label").strip()
+            if self.type(i) == "checkbutton" and self.getvar(self.entrycget(i,"variable")):
+                text = "✓  " + text
+            icon = self.entrycget(i,"image")
+            if icon:
+                tk.Label(row, image=icon, bg=PAPER, bd=0).pack(side="left", padx=(0,8))
+            label(row, text, 10, INK if enabled else "#73819d").pack(side="left")
+            shortcut = self.entrycget(i,"accelerator")
+            if shortcut:
+                label(row, shortcut, 9, SOFT if enabled else "#73819d").pack(side="right", padx=(32,0))
+            if enabled:
+                self.rows[i] = row
+            for w in [row, *row.winfo_children()]:
+                w.bind("<Enter>", lambda _, n=i: self.highlight(n))
+                w.bind("<Button-1>", lambda _, n=i: self.choose(n))
+        win.update_idletasks()
+        width, height = win.winfo_reqwidth(), win.winfo_reqheight()
+        x = max(0, min(x, win.winfo_screenwidth()-width-6))
+        y = max(0, min(y, win.winfo_screenheight()-height-8))
+        win.geometry(f"+{x}+{y}")
+        win.bind("<ButtonPress>", self.outside)
+        win.bind("<Escape>", lambda _: self.dismiss())
+        win.bind("<FocusOut>", lambda _: self.dismiss())
+        win.bind("<Down>", lambda _: self.step(1))
+        win.bind("<Up>", lambda _: self.step(-1))
+        win.bind("<Return>", lambda _: self.choose(self.current))
+        win.bind("<space>", lambda _: self.choose(self.current))
+        win.deiconify()
+        win.grab_set()
+        win.focus_set()
+
+    def outside(self, event):
+        w = self.popup
+        if w and not (0 <= event.x_root-w.winfo_rootx() < w.winfo_width() and
+                      0 <= event.y_root-w.winfo_rooty() < w.winfo_height()):
+            self.dismiss()
+
+    def step(self, delta):
+        if self.rows:
+            ids = list(self.rows)
+            pos = ids.index(self.current) if self.current in ids else (-1 if delta > 0 else 0)
+            self.highlight(ids[(pos+delta) % len(ids)])
+
+    def highlight(self, index):
+        for i in (self.current, index):
+            if i in self.rows:
+                row = self.rows[i]
+                for w in [row, *row.winfo_children()]:
+                    w.config(bg=FIELD if i == index else PAPER)
+        self.current = index
+
+    def choose(self, index):
+        if index in self.rows:
+            self.dismiss()
+            self.invoke(index)
+        return "break"
+
+    def dismiss(self):
+        if self.popup:
+            win, self.popup = self.popup, None
+            self.rows = {}
+            win.grab_release()
+            win.destroy()
+            self.master.focus_set()
+
+
+class Compare(tk.Frame):
+    """Audition control independent of the saved track and export settings."""
+    def __init__(self, parent, transport):
+        super().__init__(parent, bg=BG)
+        self.transport = transport
+        self.left = label(self, "Original", 9, SOFT)
+        self.right = label(self, "Auto-Tune", 9, ACCENT, True)
+        self.rail = tk.Canvas(self, width=76, height=24, bg=BG, highlightthickness=1,
+                              highlightbackground=BG, highlightcolor=SOFT, takefocus=True, cursor="hand2")
+        for w in (self.left, self.rail, self.right):
+            w.pack(side="left", padx=3)
+        for w, value in ((self.left, 0), (self.right, 1)):
+            w.configure(cursor="hand2")
+            w.bind("<Button-1>", lambda _, v=value: self.set(v))
+        for event in ("<Button-1>", "<B1-Motion>"):
+            self.rail.bind(event, lambda e: self.set((e.x-8)/60))
+        self.rail.bind("<Left>", lambda _: self.set(transport.blend-.1))
+        self.rail.bind("<Right>", lambda _: self.set(transport.blend+.1))
+        self.set(1)
+
+    def set(self, value):
+        value = self.transport.blend = round(min(1, max(0, value)), 3)
+        self.left.configure(fg=ACCENT if value < 1 else SOFT)
+        self.right.configure(fg=ACCENT if value > 0 else SOFT)
+        c = self.rail
+        c.delete("all")
+        x = 8+value*60
+        c.create_line(8,12,68,12,fill=FIELD,width=5,capstyle="round")
+        c.create_line(8,12,x,12,fill=ACCENT,width=5,capstyle="round")
+        c.create_oval(x-6,6,x+6,18,fill=INK,outline="")
+
+
+class ExportProgress(tk.Toplevel):
+    def __init__(self, root, filename, preview=False):
+        super().__init__(root, bg=EDGE, padx=1, pady=1)
+        self.withdraw()
+        self.transient(root)
+        self.overrideredirect(True)
+        self.protocol("WM_DELETE_WINDOW", lambda: None)
+        card = tk.Frame(self, bg=PAPER, padx=26, pady=22)
+        card.pack()
+        label(card, "Exportklang vorbereiten" if preview else "Mix exportieren", 15, INK, True).pack(anchor="w")
+        label(card, filename if len(filename) < 51 else filename[:38]+"…"+filename[-10:], 10, SOFT).pack(anchor="w", pady=(4, 20))
+        ttk.Style(self).configure("Mix.Horizontal.TProgressbar", background=ACCENT, troughcolor=FIELD,
+                                  borderwidth=0, thickness=8)
+        self.bar = ttk.Progressbar(card, style="Mix.Horizontal.TProgressbar", length=365)
+        self.bar.pack(fill="x", pady=(0, 10))
+        self.percent = label(card, "0 %", 10, ACCENT, True)
+        self.percent.pack(side="right")
+        self.stage = label(card, "Mix vorbereiten", 10, LIGHT)
+        self.stage.pack(side="left")
+        self.update_idletasks()
+        x = root.winfo_rootx() + (root.winfo_width() - self.winfo_reqwidth()) // 2
+        y = root.winfo_rooty() + (root.winfo_height() - self.winfo_reqheight()) // 2
+        self.geometry(f"+{x}+{y}")
+        self.deiconify()
+        self.grab_set()
+        self.focus_set()
+
+    def advance(self, step):
+        value, text = step
+        self.bar.configure(value=value)
+        self.percent.configure(text=f"{value} %")
+        self.stage.configure(text=text)
+
+
 def dark_titlebar(window):
     import ctypes as c
     from ctypes import wintypes

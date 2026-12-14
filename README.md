@@ -12,7 +12,11 @@ Lade **Spurwerk-Setup.exe** für Windows x64 herunter. Der Installer richtet Spu
 
 ## Stimme und Effekte
 
-Wähle die Gesangsspur und starte unter **Stimme** mit **Natürlich**. Unter **Mehr** findest du die Tonart, die Melodievorlage und weitere Klangregler. Markiere einen Refrain und aktiviere **Loop** mit **L**. Mit **Original anhören** kannst du die Bearbeitung vergleichen. Schalte den Vergleich vor dem Export wieder aus, wenn die Effekte im Mix bleiben sollen.
+Wähle die Gesangsspur und starte unter **Stimme** mit **Natürlich**. Unter **Mehr** findest du die Tonart, die Melodievorlage und weitere Klangregler. Markiere einen Refrain und aktiviere **Loop** mit **L**. Der Regler **Original / Auto-Tune** oben macht die Bearbeitung beim Abspielen hörbar. Er verändert den Export nicht. Für den vollständig gemasterten Referenz-Automix wähle **Datei → Exportklang vorhören**. **Spur ohne Effekte** deaktiviert die Bearbeitung einer einzelnen Spur auch im Export.
+
+Über **Stumm** kannst du die Melodievorlage mithören. **Aktiv** bestimmt unabhängig davon, ob sie zur Tonhöhenkorrektur dient. Die Vorlage selbst bleibt aus dem Export heraus. In den **Einstellungen** kannst du Eingang und Ausgang für Aufnahme und Wiedergabe auswählen.
+
+Klicke oben auf den Clipnamen zum Markieren oder links auf den Spurnamen für alle Clips dieser Spur. Ziehe am jeweiligen Namen, um die Auswahl zu verschieben. Ein Klick in die Wellenform setzt den Abspielkopf.
 
 Unter **Effekte** kannst du Stereo-Hall und Chor unabhängig dosieren oder **Breiter Refrain** auswählen. Die vier leicht versetzten Begleitstimmen folgen der Hauptstimme im Unisono. Die Einstellungen gelten für die gesamte Spur. Für einzelne Abschnitte kannst du mit Strg+D eine Auswahl auf eine eigene Spur kopieren und sie im Original mit Strg+Alt+K durch Stille ersetzen.
 

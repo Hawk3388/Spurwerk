@@ -123,7 +123,11 @@ class AutoexportTests(unittest.TestCase):
             for suffix in ("wav", "mp3"):
                 with self.subTest(suffix=suffix):
                     dest = Path(folder) / ("Timing." + suffix)
-                    self.assertEqual(export_mix(dest, tracks, Mixer()), "Referenz-Automix")
+                    steps = []
+                    self.assertEqual(export_mix(dest, tracks, Mixer(), progress=lambda p, _:steps.append(p)), "Referenz-Automix")
+                    self.assertEqual(steps, sorted(steps))
+                    self.assertEqual(steps[-1], 100)
+                    self.assertGreater(len(steps), 10)
                     audio, rate = sf.read(dest)
                     self.assertEqual((rate, audio.shape), (RATE, preview.shape))
                     marker = RATE//2

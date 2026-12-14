@@ -1148,7 +1148,7 @@ def active_ratio_db(voc, inst_mono):
 # ----------------------------------------------------------------- Ablauf
 def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
             inst_path=None, voc_path=None, video=None, loud_ref=None, brackets=None, export_dir=None,
-            output_path=None):
+            output_path=None, progress=lambda value, text: None):
     """Erstellt den fertigen Song. extra_vocals: optional (n,2)-Array, wird unbearbeitet dazugemischt.
     inst_path/voc_path/video: Beat, Original-Gesang und Video des Referenz-Songs
     (ohne Angabe: die Dateien hier im Ordner). loud_ref: Datei, deren Lautheit das Ziel ist."""
@@ -1168,6 +1168,7 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
     os.makedirs(out_dir, exist_ok=True)
     name = out_name
 
+    progress(8, "Audio einlesen")
     status("1/8  Lade Dateien ...")
     inst = decode(inst_path, 2)
     inst_mono = inst.mean(axis=1)
@@ -1185,6 +1186,7 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
         name = os.path.splitext(os.path.basename(spuren[0]["pfad"]))[0] + "_FERTIG"
 
     if o["auto_ausrichten"]:
+        progress(12, "Tonart und Melodie analysieren")
         status("2/8  Lege Stimme an den Song an ...")
         laenge = max(len(sp["audio"]) for sp in spuren)
         summe = sum(np.pad(sp["audio"], (0, laenge - len(sp["audio"]))) for sp in spuren)
@@ -1258,6 +1260,9 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
             if viele:
                 status(f"   --- Spur {nr + 1}/{len(spuren)}: {sp['name']} "
                        f"({'mit' if sp.get('autotune', True) else 'ohne'} Autotune) ---")
+            def stage(fraction, title):
+                progress(round(24 + 52 * (nr + fraction) / len(spuren)), f"{title} · Spur {nr+1} von {len(spuren)}")
+            stage(0, "Stimme bereinigen")
             status("3/8  Aufräumen (Rumpeln, Rauschen, Pausen) ...")
             p = write_tmp(user, tmp, "v0.wav")
             e_ = 20 * np.log10(frame_rms(user, 441))
@@ -1294,6 +1299,7 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
                 else:
                     status("      Timing: keine eindeutige Abweichung gefunden, nichts verschoben.")
 
+            stage(.22, "Tonhöhe korrigieren")
             status("4/8  Tonhöhe erkennen + Autotune ...")
             f0, ap, voiced, hop_s = yin(user)
             fmt = 1.0
@@ -1372,6 +1378,7 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
                     status(f"      Melodie wie im Original: {melody[voiced].mean() * 100:.0f}% deiner Töne, "
                            f"Tonlage im Schnitt {np.median(corr[melody]):+.1f} Halbtöne")
 
+            stage(.78, "Klang abstimmen")
             status("5/8  Klang wie im Original + Kompressor ...")
             # Klang nur an den Stellen des Originals messen, die diese Spur singt (wichtig bei Gast-Spuren)
             pegel = maximum_filter1d(np.abs(user), int(0.5 * SR))
@@ -1457,6 +1464,7 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
                    f", {o['ballern_zerren'] * 100:.0f}% Verzerrung" if o["ballern_zerren"] > 0 else "", o["ballern_db"]) +
                    ", ".join(f"{int(a // 60)}:{int(a % 60):02d}-{int(b // 60)}:{int(b % 60):02d}" for a, b in ballern))
 
+        progress(76, "Raum und Stereobreite")
         status("6/8  Raum (Hall/Delay) und Stereo-Breite ...")
         bus = np.repeat(dry[:, None], 2, axis=1)
         bus += doubler(dry, o["dopplung"])
@@ -1471,6 +1479,7 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
 
         if wet is not None:
             bus += wet
+        progress(80, "Lautstärke abstimmen")
         status("7/8  Stimme und Beat ausbalancieren ...")
         res = match_level(bus.mean(axis=1), ref, o["lautstaerke_verlauf"])
         extra = "" if not o["stimme_db"] else f", {o['stimme_db']:+.1f} dB extra"
@@ -1504,6 +1513,7 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
             mix += ev
         mix_path = write_tmp(mix.astype(np.float32), tmp, "mix.wav")
 
+        progress(86, "Mastering")
         status("8/8  Mastering ...")
         if o["ziel_lufs"] is None:
             ziel = float(np.clip(lufs_orig, -14, o["lufs_max"]))
@@ -1523,7 +1533,8 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
         if not np.isfinite(now):
             raise ValueError("Der Mix ist zu leise für eine Lautheitsmessung.")
         gain = ziel - now + 0.4
-        for _ in range(3):  # Limiter/Sättigung kosten Lautheit -> nachmessen und nachregeln
+        for iteration in range(3):  # Limiter/Sättigung kosten Lautheit -> nachmessen und nachregeln
+            progress(89 + iteration * 2, "Lautheit prüfen")
             # Compensate lookahead and flush the buffered end of the song.
             master = f"{glue},volume={gain:.2f}dB,{sat}alimiter=limit={limit}:attack=3:release=60:level=0:latency=1"
             ffmpeg(["-i", mix_path, "-af", master, "-c:a", "pcm_s24le" if output_path else "pcm_s16le", wav])
@@ -1532,6 +1543,7 @@ def process(vocal_path, opts=None, extra_vocals=None, out_name=None, status=log,
                 break
             gain += (ziel - ist) * 1.3
         if mp3:
+            progress(95, "MP3 kodieren")
             ffmpeg(["-i", wav, "-c:a", "libmp3lame", "-b:a", "320k", mp3])
         outputs = [os.fspath(output_path)] if output_path else [wav, mp3]
         if video:

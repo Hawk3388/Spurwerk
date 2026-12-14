@@ -147,6 +147,100 @@ class ArrangementTests(unittest.TestCase):
             app.stop()
             self.assertEqual(app.cursor,RATE)
 
+    def test_clip_title_selects_copies_and_deletes_and_lane_moves_together(self):
+        from mischpult import Clip
+        app = self.studio
+        t = app.tracks[0]
+        clips = [Clip(t.asset, 0, RATE, offset) for offset in (RATE, 4*RATE)]
+        app.reset_project([t.with_clips(clips)], None)
+        def drag(x, delta=0):
+            type(self).event_time += 600
+            for event, pos in (("<Button-1>", x), ("<ButtonRelease-1>", x+delta)):
+                app.board.event_generate(event, x=round(pos), y=RULER+9, time=self.event_time)
+        drag(app.x_at(1.5*RATE))
+        self.assertEqual(app.region, (RATE, 2*RATE))
+        self.assertTrue(app.board.find_withtag("selection"))
+        app.range_edit("copy")
+        self.assertEqual(app.clipboard.length, RATE)
+        app.range_edit("delete")
+        self.assertEqual(len(app.tracks[0].clips), 1)
+        app.undo()
+        drag(38)
+        self.assertEqual(app.region, (RATE, 5*RATE))
+        drag(38, 22)
+        first, second = app.tracks[0].clips
+        self.assertGreater(first.offset, RATE)
+        self.assertEqual(second.offset-first.offset, 3*RATE)
+        self.assertEqual(app.region, (first.offset, second.end))
+        drag(app.x_at(first.offset+RATE//2), 18)
+        self.assertGreater(app.tracks[0].clips[0].offset, first.offset)
+
+    def test_live_preview_then_master_and_cached_export(self):
+        from dataclasses import replace
+        from threading import Event
+        import soundfile as sf
+        app = self.studio
+        voice = replace(app.tracks[0], role="Gesang", auto_mix=True)
+        guide = replace(app.tracks[0], role="Melodievorlage", monitor_guide=True)
+        master = np.full((6*RATE,2), .125, np.float32)
+        waiting, resume = Event(), Event()
+        render = app.mixer.render
+        def delayed(*args):
+            waiting.set()
+            resume.wait(5)
+            return render(*args)
+        def drain():
+            app.executor.submit(lambda:None).result(timeout=10)
+            while not app.results.empty():
+                callback,result=app.results.get()
+                callback(result)
+        with (patch("transport.audio_rate",return_value=(RATE,2)), patch("transport.sd.OutputStream") as stream,
+              patch.object(app.mixer,"render",side_effect=delayed), patch("songstudio.audition",return_value=master),
+              tempfile.TemporaryDirectory() as folder):
+            app.reset_project([app.tracks[0], guide, voice],None)
+            app.play()
+            try:
+                self.assertTrue(waiting.wait(5))
+                while not app.results.empty():
+                    callback,result=app.results.get()
+                    callback(result)
+                self.assertEqual(app.transport.mode, "play")
+                app.transport.send(np.zeros((500,2),np.float32),500)
+            finally:
+                resume.set()
+            drain()
+            self.assertEqual(app.transport.position, 500)
+            self.assertEqual(stream.call_count, 1)
+            app.export_dialog(preview=True)
+            drain()
+            self.assertIs(app.master, master)
+            self.assertFalse(np.array_equal(app.listen_mix, app.master))
+            self.assertEqual(app.transport.mode,"play")
+            app.compare.set(0)
+            dest=Path(folder)/"mix.wav"
+            with patch("songstudio.filedialog.asksaveasfilename", return_value=str(dest)):
+                app.export_dialog()
+                drain()
+            self.assertIsNone(self.root.grab_current())
+            np.testing.assert_array_equal(sf.read(dest)[0], master)
+            app.edit(gain=-3)
+            self.assertIsNone(app.master)
+            drain()
+
+    def test_dropdown_disabled_items_and_keyboard_navigation(self):
+        app = self.studio
+        app.clipboard = None
+        app.edit_anchor.invoke()
+        self.root.update()
+        menu = app.edit_menu
+        self.assertNotIn(1,menu.rows)
+        menu.step(1)
+        self.assertEqual(menu.current,0)
+        menu.choose(0)
+        self.assertIsNone(menu.popup)
+        self.assertEqual(app.region,(0,app.duration()))
+        self.assertIsNone(app.root.grab_current())
+
     def test_snap_at_other_tracks_and_solid_selection(self):
         app, canvas = self.studio,self.studio.board
         app.set_view(RATE//2,4*RATE)
