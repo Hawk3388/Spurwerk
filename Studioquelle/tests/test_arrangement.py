@@ -393,15 +393,24 @@ class ArrangementTests(unittest.TestCase):
                         callback,result=app.results.get()
                         callback(result)
                 self.assertEqual(stream.call_args.kwargs["channels"],(1,2))
-                voice=np.full((2048,1),.125,dtype="float32")
-                output=np.empty((2048,2),dtype="float32")
+                voice=np.full((RATE//2,1),.05,dtype="float32")
+                output=np.empty((len(voice),2),dtype="float32")
                 app.transport.duplex(voice,output,len(voice),SimpleNamespace(outputBufferDacTime=0,inputBufferAdcTime=0),
                                      SimpleNamespace(input_overflow=False))
-                self.assertGreater(float(output.max()),.125)
+                np.testing.assert_allclose(output,.4)
+                app.tick()
+                self.assertIn("Auto-Pegel +17.1 dB",app.status["text"])
                 app.record_btn.invoke()
                 self.assertEqual(app.tracks[:2],backing)
                 self.assertEqual(len(app.tracks),3)
                 self.assertEqual(app.tracks[2].offset,RATE)
                 np.testing.assert_array_equal(app.tracks[2].clip,voice)
+                while app.rendering:
+                    app.executor.submit(lambda:None).result(timeout=10)
+                    while not app.results.empty():
+                        callback,result=app.results.get()
+                        callback(result)
+                for mix in (app.original,app.listen_mix,app.mix):
+                    np.testing.assert_allclose(mix[RATE:RATE+len(voice)],.76,atol=1e-6)
         finally:
             app.input_id,app.listen=previous

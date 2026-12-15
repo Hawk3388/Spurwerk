@@ -18,9 +18,10 @@ import soundfile as sf
 from stimmen import correct
 import melodie
 import effekte
+import pegel
 from vorhoeren import normalize
 
-RATE = 44100
+RATE = pegel.RATE
 ROLES = ("Beat", "Gesang", "Keyboard", "Melodievorlage")
 NOTES = ("C", "Des", "D", "Es", "E", "F", "Fis", "G", "As", "A", "B", "H")
 KEYS = ("Alle Halbtöne",) + tuple(n + "-Dur" for n in NOTES) + tuple(n + "-Moll" for n in NOTES)
@@ -108,13 +109,24 @@ class Track:
     @classmethod
     def empty(cls, name, channels):
         return cls(Asset(np.zeros((1,channels),dtype="float32")),name,"Gesang",0,
-                   tune=False,clarity=False,balance=False)
+                   tune=False,clarity=False,balance=True)
 
     @property
     def clips(self):
         if self.stop == self.start:
             return ()
         return (Clip(self.asset, self.start, self.stop, self.offset, self.clip_name),) + self.extra_clips
+
+    def takes(self):
+        # A split without a gap must not change gain or restart the effects.
+        runs = []
+        for clip in self.clips:
+            if (runs and runs[-1].asset is clip.asset and runs[-1].end == clip.offset
+                    and runs[-1].stop == clip.start):
+                runs[-1] = replace(runs[-1], stop=clip.stop)
+            else:
+                runs.append(clip)
+        return runs
 
     def with_clips(self, clips):
         clips = tuple(sorted(clips, key=lambda clip: clip.offset))
@@ -185,17 +197,6 @@ def music_key(backing):
     return best + 1 if scores[best] >= .53 else 0
 
 
-def active_level(audio):
-    if not len(audio):
-        return 0.0
-    hop = 2205
-    power = np.einsum("ij,ij->i", audio, audio) / audio.shape[1]
-    starts = np.arange(0, len(power), hop)
-    rms = np.sqrt(np.add.reduceat(power, starts) / np.minimum(hop, len(power)-starts))
-    active = rms[rms > max(.0001, rms.max() * .06)]
-    return float(np.median(active)) if active.size else 0.0
-
-
 def polish(audio):
     # Bound temporary filter and interpolation buffers on long vocal recordings.
     if len(audio) > RATE*20:
@@ -232,19 +233,11 @@ class Mixer:
         self.analysis = {}
         self.previous = {}
 
-    def render(self, tracks, stale=lambda: False):
+    def render(self, tracks, stale=lambda: False, music=None):
         owners = {}
         parts = []
         for lane in tracks:
-            # Adjacent pieces of the same take share a continuous effect pass.
-            runs = []
-            for clip in lane.clips:
-                if (runs and runs[-1].asset is clip.asset and runs[-1].end == clip.offset
-                        and runs[-1].stop == clip.start):
-                    runs[-1] = replace(runs[-1], stop=clip.stop)
-                else:
-                    runs.append(clip)
-            for clip in runs:
+            for clip in lane.takes():
                 part = lane.with_clips((clip,)).preview()
                 parts.append(part)
                 owners[part] = lane
@@ -261,13 +254,8 @@ class Mixer:
         beat = [t for t in backing if t.role == "Beat"] or backing
         key = music_key(beat)
         # Keep the musical reference when a vocal is soloed for comparison.
-        if any(t.role == "Gesang" and t.balance and not t.dry for t in audible):
-            for t in backing:
-                gain = 10 ** (t.gain/20)
-                mix[t.offset:t.offset+t.length] += t.clip if gain == 1 else t.clip * gain
-        reference = {id(t): active_level(mix[t.offset:t.offset+t.length])
-                     for t in audible if t.role == "Gesang" and t.balance and not t.dry}
-        if reference:
+        if music is None and any(t.role == "Gesang" and t.balance and not t.dry for t in audible):
+            music = pegel.backing(backing, mix)
             mix.fill(0)
         used = {}
         analysis = {}
@@ -294,14 +282,13 @@ class Mixer:
                         audio = polish(audio)
                     if t.room:
                         audio = effekte.space(audio)
-                    entry = audio, active_level(audio), counts
+                    entry = audio, pegel.levels(audio), counts
                 used[signature] = entry
                 audio, level, counts = entry
                 owner = owners[t]
                 analysis[owner] = tuple(a+b for a,b in zip(analysis.get(owner, (0,0,0)), counts))
-                if t.balance and level > .0001:
-                    target = reference[id(t)] * .9 if reference[id(t)] > .0003 else .11
-                    gain *= np.clip(target / level, .25, 4)
+                if t.balance:
+                    gain *= pegel.match(level, music, t.offset)
                 if t.hall or t.choir:
                     wet_key = (signature, t.hall, t.choir)
                     wet = self.cache.get(wet_key)

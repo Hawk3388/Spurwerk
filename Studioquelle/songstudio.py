@@ -17,6 +17,7 @@ from einstellungen import Settings, export_types, saved_devices
 import updates
 from transport import Transport, devices
 import vorhoeren
+import pegel
 from audacity_import import load_audacity
 
 import melodie
@@ -62,6 +63,8 @@ class Studio(Arrangement):
         self.mix = np.zeros((0, 2), dtype="float32")
         self.master = None
         self.listen_mix = self.mix
+        self.music_levels = np.empty(0)
+        self.record_level = None
         self.original = None
         self.guides = []
         self.listen_rev = 0
@@ -414,6 +417,8 @@ class Studio(Arrangement):
         if self.selected < 0 or not self.editable():
             return
         old = self.tracks[self.selected]
+        if changes.get("role") == "Gesang" and old.role != "Gesang":
+            changes.setdefault("balance", True)
         if old.auto_mix and old.role=="Gesang":
             if "gain" in changes:
                 changes["gain"]=min(24,max(-60,changes["gain"]+old.import_gain))
@@ -443,19 +448,20 @@ class Studio(Arrangement):
         def calculate():
             if stale():
                 return None
-            raw, guides, has_voices = vorhoeren.original(tracks)
+            raw, guides, has_voices, music = vorhoeren.prepare(tracks)
             if has_voices:
-                self.results.put((early, raw))
-            result = self.mixer.render(tracks, stale)
+                self.results.put((early, (raw, music)))
+            result = self.mixer.render(tracks, stale, music)
             if stale():
                 return None
             mix, key = result
             wet = vorhoeren.monitor(mix, guides, len(raw))
-            return mix, key, wet, raw if has_voices else None, dict(self.mixer.analysis), guides
+            return mix, key, wet, raw if has_voices else None, dict(self.mixer.analysis), guides, music
 
-        def early(raw):
+        def early(result):
             if stale():
                 return
+            raw, self.music_levels = result
             self.listen_mix, self.original = raw, None
             self.listen_rev = revision
             self.start_pending()
@@ -465,7 +471,8 @@ class Studio(Arrangement):
             if stale():
                 self.render()
                 return
-            self.mix, self.key, self.listen_mix, self.original, self.analysis, self.guides = result
+            (self.mix, self.key, self.listen_mix, self.original, self.analysis,
+             self.guides, self.music_levels) = result
             self.mix_rev = self.listen_rev = revision
             self.total.config(text="/  "+clock(len(self.listen_mix)))
             self.compare.right.config(text="Auto-Tune")
@@ -731,6 +738,7 @@ class Studio(Arrangement):
         self.play_end = None
         self.play_btn.config(image=self.art.icon("play","dark"))
         if mode == "record":
+            self.record_level = None
             self.cursor = self.transport.record_start
             row, self.record_row = self.record_row, None
             if self.record_view is not None:
@@ -997,7 +1005,9 @@ class Studio(Arrangement):
             return
         gain=t.gain-t.import_gain if t.role=="Gesang" and t.auto_mix else t.gain
         base=t.import_gain if t.role=="Gesang" and t.auto_mix else 0
-        self.slider("Pegel im Automix" if t.auto_mix and t.role=="Gesang" else "Lautstärke","gain",
+        balanced = (t.role == "Gesang" and t.preview().balance and not t.dry
+                    and any(b.role in ("Beat","Keyboard") and b.clips and not b.mute for b in self.tracks))
+        self.slider("Auto-Pegel · Korrektur" if balanced else "Lautstärke","gain",
                     gain,min(-36,math.floor(gain)),min(24-base,max(12,math.ceil(gain))),"dB")
         if t.role!="Gesang":
             self.section("Gesang hinzufügen")
@@ -1154,6 +1164,10 @@ class Studio(Arrangement):
                 return
             self.workspace()
             self.record_row = row
+            vocalist = (target.role if target else self.record_role) == "Gesang"
+            if vocalist and (target is None or (target.preview().balance and not target.dry)):
+                self.record_level = pegel.RecordingLevel()
+                self.next_level = frame + RATE//4
             if not self.tracks:
                 self.inspector()
                 self.draw()
@@ -1287,6 +1301,13 @@ class Studio(Arrangement):
                 return
         if self.transport.mode:
             frame = self.transport.location()
+            if (self.transport.mode == "record" and self.record_level is not None
+                    and self.listen_rev == self.rev and frame >= self.next_level):
+                self.next_level = frame + RATE//4
+                gain = self.record_level.update(self.transport, self.music_levels)
+                if gain is not None:
+                    self.info(f"Aufnahme läuft · Auto-Pegel {20*math.log10(gain):+.1f} dB"
+                              f" · Start bei {timestamp(self.transport.record_start)}")
             if self.transport.mode=="play" and self.loop and self.view_span and frame < self.view_start:
                 self.set_view(frame-self.view_span*.05,self.view_span)
             if self.transport.mode=="record" and self.view_span and frame>=self.view_start+self.view_span:
