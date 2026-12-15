@@ -3,11 +3,12 @@ from functools import lru_cache
 
 import numpy as np
 from scipy import signal
-from scipy.ndimage import median_filter
+from scipy.ndimage import gaussian_filter1d, median_filter
 
 RATE = 44100
 HOP = 441
 HARMONY_HOP = 8 * HOP
+MIN_HZ, MAX_HZ = 55., 1050.
 
 
 def mono(samples):
@@ -71,10 +72,13 @@ def smooth_correction(delta, tempo_ms, hop_s):
 
 @lru_cache(maxsize=6)
 def pitches(asset, start, stop):
-    """YIN difference function in bounded batches, one pitch estimate per 10 ms."""
-    x = mono(asset.samples[start:stop])
+    return analyse_pitch(mono(asset.samples[start:stop]))
+
+
+def analyse_pitch(x, fmin=MIN_HZ, fmax=MAX_HZ):
+    """Shared YIN analysis for the editor and master, one frame per 10 ms."""
     down = signal.resample_poly(x, 160, 441)
-    width, minlag, maxlag = 560, 17, 246
+    width, minlag, maxlag = 560, int(16000/fmax)-1, int(np.ceil(16000/fmin))+1
     span = width + maxlag + 1
     frames = np.lib.stride_tricks.sliding_window_view(np.pad(down,(span//2, span)), span)[::160]
     frames = frames[:(len(x)+HOP-1)//HOP]
@@ -94,12 +98,25 @@ def pitches(asset, start, stop):
         row = np.arange(len(block))
         a,b,c = search[row,idx-1],search[row,idx],search[row,idx+1]
         shift = np.clip(.5*(a-c)/np.maximum(a-2*b+c,1e-9),-.5,.5)
+        # A dominant second harmonic can look like a note an octave higher.
+        # Prefer twice the period only if the waveform repeats much better.
+        twice = np.rint(2*(minlag+idx+shift)).astype(int)-minlag
+        valid = (twice > 0) & (twice < search.shape[1]-1)
+        near = np.clip(twice[:,None] + np.arange(-1,2), 1, search.shape[1]-2)
+        alt = near[row, np.argmin(search[row[:,None],near], axis=1)]
+        left, mid, right = search[row,alt-1], search[row,alt], search[row,alt+1]
+        sub = np.clip(.5*(left-right)/np.maximum(left-2*mid+right,1e-9),-.5,.5)
+        residual = b + .25*(c-a)*shift
+        longer = mid + .25*(right-left)*sub
+        better = (valid & (mid <= left) & (mid <= right) &
+                  (residual > .021) & (longer < .35*residual))
+        idx[better], shift[better], b[better] = alt[better], sub[better], mid[better]
         dest = slice(begin,begin+len(block))
         hz[dest] = 16000/(minlag+idx+shift)
         error[dest] = b
         rms[dest] = np.sqrt(power[:,width]/width)
-    loud = rms > max(.00015,np.percentile(rms,95)*.01)
-    voiced = (error < .20) & loud & (hz>65) & (hz<900)
+    loud = rms > max(1e-5, np.percentile(rms,95)*.01)
+    voiced = (error < .20) & loud & (hz>=fmin) & (hz<=fmax)
     stable_pitch(hz, error, voiced, loud)
     return hz, error, voiced
 
@@ -148,24 +165,58 @@ def scale_notes(key):
     return np.isin((np.arange(12)-(key-1)%12)%12,degrees)
 
 
-def expressive_delta(midi, targets, strength, tempo_ms, hop_s, error=None):
-    """Correct note centres. Relax the pull during bends, vibrato and uncertain attacks."""
+def note_centre(midi, strength, hop_s):
+    # Average within a voiced phrase before quantizing. A vibrato cycle
+    # crossing the midpoint between two notes should not flip its target.
+    if strength >= 1:
+        return median_filter(midi, size=9, mode="nearest")
+    width = np.interp(strength, [.65, .76, 1], [.065, .049, .022])
+    return gaussian_filter1d(midi, width/hop_s, mode="reflect")
+
+
+def scale_support(centre, notes, allowed):
+    """The key resolves a semitone boundary only if it excludes the other note."""
+    neighbour = notes + np.sign(centre-notes)
+    return allowed[notes.astype(int) % 12] & ~allowed[neighbour.astype(int) % 12]
+
+
+def expressive_delta(midi, targets, strength, tempo_ms, hop_s, error=None,
+                     guided=False, supported=False, centre=None, fallback=False):
+    """Pull stable note centres toward reliable targets and leave inflections intact."""
     targets = median_filter(targets, size=5, mode="reflect")
-    if strength >= .98:
+    if strength >= 1:
         return smooth_correction(targets-midi, tempo_ms, hop_s)
-    # A slow component keeps the centre in tune without flattening small oscillations.
-    from scipy.ndimage import gaussian_filter1d
-    raw = targets-midi
-    centre = gaussian_filter1d(raw, .042/hop_s, mode="nearest")
-    bend = np.abs(midi-median_filter(midi,size=9,mode="nearest"))
-    reliability = 1 - .55*np.clip((bend-.18)/.55,0,1)
+    if centre is None:
+        centre = note_centre(midi, strength, hop_s)
+    amount = targets-centre
+    distance = np.abs(amount)
+    # A backing chord is not a vocal line. Near a chromatic boundary, avoid
+    # guessing unless a scale, instrumental or guide resolves the ambiguity.
+    # Ease through zero correction at the boundary between an inferred
+    # scale note and a chromatic fallback so the pull cannot flip abruptly.
+    confidence = np.where(supported, (.67-distance)/.075, (.50-distance)/.10)
+    confidence = np.where(fallback, (.33-distance)/.075, confidence)
+    # A guide can sing a different harmony or start a syllable earlier.
+    # Fade out its influence near the maximum accepted interval.
+    guide_confidence = np.clip((1.4+3.6*strength**2-distance)/.9, 0, 1)
+    trust = np.where(guided, guide_confidence, np.clip(confidence, 0, 1))
+    # Ease off on brief syllables, slides and unstable pitch estimates.
+    duration = len(midi)*hop_s
+    trust *= np.clip((duration-.075)/.115, 0, 1)
+    if len(midi) > 1:
+        speed = np.abs(np.gradient(centre))/hop_s
+        spread = np.sqrt(gaussian_filter1d((midi-centre)**2, .04/hop_s))
+        trust *= np.clip((8-speed)/5, 0, 1) * np.clip((.58-spread)/.28, 0, 1)
     if error is not None:
-        reliability *= 1 - .65*np.clip((error-.075)/.14,0,1)
-    delta = (centre + strength**2*(raw-centre))*strength*reliability
-    # Leave well centred notes alone and reject implausibly large shifts.
-    delta *= np.clip(np.abs(centre)/.08,0,1)
-    limit = .65 + 3.8*strength**3
-    return smooth_correction(np.clip(delta,-limit,limit), np.maximum(tempo_ms,42-30*strength), hop_s)
+        trust *= np.clip((.185-error)/.105, 0, 1)
+    # Only an explicit hard setting should lock every frame to a note.
+    detail = np.interp(strength, [.65, .76, 1], [.045, .18, .8])
+    delta = (amount + detail*(centre-midi))*strength*trust
+    delta *= np.clip((distance-.025)/.065, 0, 1)
+    guide_limit = np.interp(strength, [0, .65, .76, 1], [0, 1., 1.45, 4.45])
+    limit = np.where(guided, guide_limit, .45+strength**3)
+    minimum_ms = np.interp(strength, [.65, .76, 1], [36, 27, 12])
+    return smooth_correction(np.clip(delta,-limit,limit), np.maximum(tempo_ms,minimum_ms), hop_s)
 
 
 def correction_plan(voice, key, sources):
@@ -194,7 +245,7 @@ def correction_plan(voice, key, sources):
     # Stabilize target selection around semitone boundaries, separately per phrase.
     centre = midi.copy()
     for a,b in runs(voiced):
-        centre[a:b] = median_filter(midi[a:b],size=9,mode="nearest")
+        centre[a:b] = note_centre(midi[a:b], voice.strength/100, HOP/RATE)
     candidates = np.rint(centre[:,None]).astype(int) + np.arange(-6,7)
     dist = np.abs(candidates-centre[:,None])
     allowed = scale_notes(key)[candidates%12]
@@ -203,21 +254,38 @@ def correction_plan(voice, key, sources):
     salience = np.take_along_axis(harmony,candidates%12,axis=1)
     peak = harmony.max(axis=1,keepdims=True)
     evidence = (peak>.01) & (salience>=.45*peak) & (dist<=1.05+1.95*(voice.strength/100)**3)
+    if voice.strength < 100:
+        # Keep a close, already in-tune voice even if a different chord
+        # tone dominates the accompaniment.
+        evidence &= (dist <= .76) & (dist <= np.abs(centre-np.rint(centre))[:,None]+.28)
     if voice.key>=0:
         evidence &= allowed
     local = evidence.any(axis=1) & voiced
     score = np.where(evidence,dist-.35*salience/np.maximum(peak,1e-6),np.inf)
     notes[local] = candidates[local,np.argmin(score[local],axis=1)]
-    # Same octave-nearest rule and five-semitone guard as the original vocal workflow.
-    target = np.rint(guide) + 12*np.rint((midi-np.rint(guide))/12)
-    guided = voiced & np.isfinite(target) & (np.abs(target-midi)<=1.4+3.6*(voice.strength/100)**2)
+    if voice.strength < 100 and voice.key < 0:
+        # A guessed key can be wrong, especially on sparse beats or blue notes.
+        distant = ~local & (np.abs(centre-notes) > .67)
+        notes[distant] = np.rint(centre[distant])
+    if voice.strength < 100:
+        for a,b in runs(np.isfinite(guide)):
+            if b-a < 7:
+                guide[a:b] = np.nan
+            else:
+                guide[a:b] = note_centre(guide[a:b], voice.strength/100, HOP/RATE)
+    target = np.rint(guide) + 12*np.rint((centre-np.rint(guide))/12)
+    guided = voiced & np.isfinite(target) & (np.abs(target-centre)<=1.4+3.6*(voice.strength/100)**2)
     if voice.key>=0:
         guided &= scale_notes(key)[np.nan_to_num(target).astype(int)%12]
     notes[guided] = target[guided]
+    scale = scale_notes(key)
+    supported = local | scale_support(centre, notes, scale)
+    fallback = ~local & ~scale[notes.astype(int) % 12]
     delta = np.zeros(len(hz))
     for a,b in runs(voiced):
         delta[a:b] = expressive_delta(midi[a:b], notes[a:b], voice.strength/100,
-                                      42-.36*voice.strength, HOP/RATE, error[a:b])
+                                      42-.36*voice.strength, HOP/RATE, error[a:b],
+                                      guided[a:b], supported[a:b], centre[a:b], fallback[a:b])
     counts = (int((local & ~guided).sum()),int(guided.sum()),int(voiced.sum()))
     return hz, voiced, 2**(delta/12), counts
 
@@ -227,7 +295,17 @@ def apply_contour(samples, hz, voiced, ratio, hop=HOP, formant=1.0):
     out = samples.copy()
     if len(samples) < RATE//25:
         return out
-    margin = int(RATE/60*max(1., formant))+4
+    if formant == 1.0:
+        # Keep long stretches of speech or uncertain pitch sample-identical,
+        # even if they share a voiced phrase with a corrected vowel.
+        unchanged = np.abs(np.log2(ratio)) < .001
+        if unchanged.all():
+            return out
+        voiced = voiced.copy()
+        for a,b in runs(unchanged):
+            if (b-a)*hop >= .08*RATE:
+                voiced[a:b] = False
+    margin = int(RATE/MIN_HZ*max(1., formant))+4
     x = np.pad(samples,((margin,margin),(0,0)))
     reference = mono(samples)
     windows = {}

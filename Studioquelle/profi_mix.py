@@ -29,7 +29,8 @@ import numpy as np
 import soundfile as sf
 from scipy import signal
 from scipy.ndimage import maximum_filter1d, median_filter, uniform_filter1d
-from melodie import apply_contour, stable_pitch, smooth_correction, expressive_delta
+from melodie import (MIN_HZ, MAX_HZ, HOP, analyse_pitch, apply_contour,
+                     note_centre, scale_support, expressive_delta)
 import effekte
 
 SR = 44100
@@ -187,50 +188,9 @@ def align_offset(user, ref):
     return lags[k] * hop / SR, conf
 
 
-def yin(x, fmin=65.0, fmax=900.0):
-    """Tonhöhe (Hz) alle 10 ms. Gibt f0, Aperiodizität, stimmhaft-Maske zurück."""
-    sr = 16000
-    y = signal.resample_poly(x, 160, 441).astype(np.float32)
-    hop, W = 160, 560
-    tmin, tmax = int(sr / fmax), int(sr / fmin)
-    L = W + tmax + 1
-    y = np.concatenate([np.zeros(L // 2, np.float32), y, np.zeros(L, np.float32)])
-    frames = np.lib.stride_tricks.sliding_window_view(y, L)[::hop]
-    N = frames.shape[0]
-    nfft = 2048
-    taus = np.arange(tmax + 1)
-    f0, ap, rms = np.zeros(N), np.ones(N), np.zeros(N)
-    for a in range(0, N, 2000):
-        F = frames[a:a + 2000].astype(np.float64)
-        n = len(F)
-        corr = np.fft.irfft(np.fft.rfft(F, nfft) * np.conj(np.fft.rfft(F[:, :W], nfft)), nfft)[:, :tmax + 1]
-        cs = np.concatenate([np.zeros((n, 1)), np.cumsum(F ** 2, axis=1)], axis=1)
-        e = cs[:, taus + W] - cs[:, taus]
-        d = np.maximum(e[:, :1] + e - 2 * corr, 0)
-        cm = np.cumsum(d[:, 1:], axis=1)
-        dn = np.ones_like(d)
-        dn[:, 1:] = d[:, 1:] * taus[1:] / np.maximum(cm, 1e-12)
-        seg = dn[:, tmin:]
-        below = seg < 0.15
-        idx = np.where(below.any(1), below.argmax(1), seg.argmin(1))
-        rows = np.arange(n)
-        for _ in range(40):
-            nxt = np.minimum(idx + 1, seg.shape[1] - 1)
-            better = seg[rows, nxt] < seg[rows, idx]
-            if not better.any():
-                break
-            idx = np.where(better, nxt, idx)
-        i = np.clip(idx, 1, seg.shape[1] - 2)
-        A, B, C = seg[rows, i - 1], seg[rows, i], seg[rows, i + 1]
-        den = A - 2 * B + C
-        shift = np.clip(np.where(np.abs(den) > 1e-9, 0.5 * (A - C) / np.where(den == 0, 1, den), 0), -1, 1)
-        f0[a:a + n] = sr / (tmin + i + shift)
-        ap[a:a + n] = B
-        rms[a:a + n] = np.sqrt(cs[:, W] / W)
-    loud = rms > max(1e-5, np.percentile(rms, 95) * db(-40))
-    voiced = (ap < 0.2) & loud & (f0 > fmin) & (f0 < fmax)
-    stable_pitch(f0, ap, voiced, loud)
-    return f0, ap, voiced, hop / sr
+def yin(x, fmin=MIN_HZ, fmax=MAX_HZ):
+    """Same pitch range and confidence mask as in the editor."""
+    return (*analyse_pitch(x, fmin, fmax), HOP / SR)
 
 
 def voiced_runs(v):
@@ -331,7 +291,8 @@ def autotune_ratios(f0, voiced, hop_s, scale_pcs, strength, retune_ms, ref_midi=
     for s, e in voiced_runs(voiced):
         prev = None
         notes = np.zeros(e - s)
-        for j, m in enumerate(midi[s:e]):
+        centre = note_centre(midi[s:e], strength, hop_s) if strength < 1 else midi[s:e]
+        for j, m in enumerate(centre):
             rm = ref_midi[s + j] if ref_midi is not None and s + j < len(ref_midi) else np.nan
             q = m
             if not np.isnan(rm):
@@ -342,12 +303,16 @@ def autotune_ratios(f0, voiced, hop_s, scale_pcs, strength, retune_ms, ref_midi=
                     q = t
                     melody[s + j] = True
             n = nearest(q)
+            if strength < 1 and not melody[s + j] and abs(q-n) > .67:
+                n = round(q)
             if prev is not None and n != prev and abs(q - prev) < 0.65:  # Hysterese: nicht flattern
                 n = prev
             prev = n
             notes[j] = n
         corr[s:e] = expressive_delta(midi[s:e], notes, strength, tempo_f[s:e], hop_s,
-                                     None if error is None else error[s:e])
+                                     None if error is None else error[s:e],
+                                     melody[s:e], scale_support(centre, notes, allowed), centre,
+                                     ~allowed[notes.astype(int) % 12])
     return 2 ** (corr / 12), corr, melody
 
 

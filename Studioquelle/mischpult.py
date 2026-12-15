@@ -285,7 +285,7 @@ class Mixer:
                 if entry is None:
                     counts = (0,0,0)
                     if t.tune and t.strength:
-                        if t.tuning_mode == "music":
+                        if t.tuning_mode == "music" or t.strength < 100:
                             hz, voiced, ratios, counts = melodie.correction_plan(t,selected_key,sources)
                             audio = melodie.apply_contour(audio,hz,voiced,ratios)
                         else:

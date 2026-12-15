@@ -18,6 +18,8 @@ Wähle die Gesangsspur und starte unter **Stimme** mit **Natürlich**. Unter **M
 
 Klicke oben auf den Clipnamen zum Markieren oder links auf den Spurnamen für alle Clips dieser Spur. Ziehe am jeweiligen Namen, um die Auswahl zu verschieben. Ein Klick in die Wellenform setzt den Abspielkopf.
 
+**Natürlich** korrigiert die Mitte gesungener Töne. Bei kurzen Silben, Glissandi und unsicherer Tonhöhe greift es weniger ein. Ohne Melodievorlage hilft die Begleitung bei der Notenwahl. Sauber gesungene Töne bleiben auch dann erhalten, wenn in der Begleitung eine Nachbarnote dominiert. **Pop** zieht stärker nach. **Hart** bei 100 % bleibt für einen bewusst deutlich hörbaren Effekt verfügbar.
+
 Unter **Effekte** kannst du Stereo-Hall und Chor unabhängig dosieren oder **Breiter Refrain** auswählen. Die vier leicht versetzten Begleitstimmen folgen der Hauptstimme im Unisono. Die Einstellungen gelten für die gesamte Spur. Für einzelne Abschnitte kannst du mit Strg+D eine Auswahl auf eine eigene Spur kopieren und sie im Original mit Strg+Alt+K durch Stille ersetzen.
 
 ## Aus dem Quellcode starten
@@ -41,4 +43,4 @@ Für den Build wähle eine statische Windows-x64-Distribution von FFmpeg mit `bi
 
 Mit dem zusätzlichen Parameter `-Installer` baut das Skript auch `Spurwerk-Setup.exe` mit Inno Setup 6. Für ein Release die Versionsnummer in `Studioquelle/version.py` setzen und beide Dateien unter dem Tag `vX.Y.Z` veröffentlichen. Die Updateprüfung verwendet das neueste stabile Release mit diesem Setup-Dateinamen.
 
-Für die Tonhöhenkorrektur nach Tonart verwendet Spurwerk x42-Autotune. [Lizenz](Studioquelle/x42/COPYING) · [Zugehöriger Quellstand](https://github.com/x42/fat1.lv2/tree/96b3da42673b8bb270e49acc6727ee7f9d53a20d)
+Bei 100 % Stärke im reinen Tonartmodus verwendet Spurwerk x42-Autotune. [Lizenz](Studioquelle/x42/COPYING) · [Zugehöriger Quellstand](https://github.com/x42/fat1.lv2/tree/96b3da42673b8bb270e49acc6727ee7f9d53a20d)
