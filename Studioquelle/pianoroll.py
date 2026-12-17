@@ -8,7 +8,7 @@ import numpy as np
 import sounddevice as sd
 
 from arrangement import timestamp
-from instrumente import DEFAULT_TIMBRE, HIGH, LOW, Note, SOUNDS, name, retime, synthesize
+from instrumente import BASSES, DEFAULT_TIMBRE, HIGH, LOW, Note, SOUNDS, name, retime, synthesize
 from mischpult import RATE
 from oberflaeche import BG, PAPER, INK, SOFT, DARK, LIGHT, ACCENT, SUB, FIELD, button, label, rule
 from transport import audio_rate, output_audio
@@ -278,7 +278,11 @@ class PianoRoll(tk.Frame):
 
     def set_sound(self, sound):
         if sound != self.track.instrument:
+            if not self.notes and (sound in BASSES) != (self.track.instrument in BASSES):
+                self.top = None
             self.edit(self.notes,sound)
+            if self.top is None:
+                self.resize(None)
             self.hear(self.centre_pitch())
         self.canvas.focus_set()
 
@@ -325,7 +329,7 @@ class PianoRoll(tk.Frame):
     def centre_pitch(self):
         if self.selection:
             return min(self.selection).pitch
-        return self.notes[0].pitch if self.notes else 36 if self.track.instrument in ("Bass","Pick-Bass") else 60
+        return self.notes[0].pitch if self.notes else 36 if self.track.instrument in BASSES else 60
 
     def resize(self, _):
         if self.top is None:
@@ -672,7 +676,7 @@ class PianoRoll(tk.Frame):
             return
         c = self.canvas
         color = "#3b4a66" if ghost else "#8ecbff" if selected else ACCENT
-        if not selected and not ghost and self.track.instrument in ("Bass","Pick-Bass"):
+        if not selected and not ghost and self.track.instrument in BASSES:
             color="#b9a2ff"
         c.create_rectangle(a+1,y+2,max(a+3,b-1),y+ROW-2,fill=color,outline=INK if selected else "")
         if b-a>35 and not ghost:

@@ -15,7 +15,8 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from arrangement import LEFT
 from autoexport import export_mix
 from autoexport import timeline
-from instrumente import Note, SOUNDS, retime, tone
+from instrumente import BASSES, Note, SOUNDS, retime, tone
+import sampler
 from mischpult import Asset, Clip, Mixer, RATE, Track, load_project, save_project
 from pianoroll import KEY, ROW
 from songstudio import Studio
@@ -24,10 +25,32 @@ import vorhoeren
 
 
 class InstrumentTests(unittest.TestCase):
+    def test_bass_sources_do_not_change_in_the_upper_register(self):
+        raw = sampler.sample
+        with patch("sampler.sample",wraps=raw) as played:
+            for sound, source in (("Bass",None),("808",None),("E-Bass","Finger"),("Pick-Bass","Pick")):
+                played.reset_mock()
+                for pitch in (24,36,44,45,51,52,60,69,96):
+                    tone(sound,pitch,8371,93)
+                self.assertEqual([call.args[0] for call in played.call_args_list],
+                                 [source]*9 if source else [])
+
+    def test_electronic_bass_holds_pitch_and_808_decays(self):
+        for sound in ("Bass","808"):
+            note = tone(sound,33,RATE)
+            self.assertEqual(np.argmax(abs(np.fft.rfft(note))),55)
+            first = np.std(note[2000:9000])
+            last = np.std(note[-9000:-2000])
+            if sound=="808":
+                self.assertLess(last,.5*first)
+            else:
+                self.assertGreater(last,.75*first)
+                self.assertLess(np.max(abs(note[:30])),.01)
+
     def test_velocity_changes_character_and_long_notes_decay(self):
         for sound in SOUNDS:
             with self.subTest(sound=sound):
-                pitch = 36 if "Bass" in sound else 64
+                pitch = 36 if sound in BASSES else 64
                 quiet = tone(sound,pitch,RATE,32)
                 hard = tone(sound,pitch,RATE,124)
                 self.assertGreater(np.std(hard),np.std(quiet))
@@ -165,6 +188,19 @@ class RollTests(unittest.TestCase):
         self.assertIs(self.root.focus_get(),self.canvas)
         self.canvas.event_generate(key)
         self.root.update()
+
+    def test_empty_instrument_switch_centres_bass_register(self):
+        roll = self.roll
+        roll.set_sound("E-Piano")
+        self.assertEqual(roll.top-roll.rows()//2,60)
+        roll.set_sound("808")
+        self.assertEqual(roll.top-roll.rows()//2,36)
+        self.gesture(KEY+4,roll.y(36)+10)
+        original = roll.notes
+        self.assertEqual(original[0].pitch,36)
+        for sound in BASSES:
+            roll.set_sound(sound)
+            self.assertEqual(roll.notes,original)
 
     def test_edit_return_reopen(self):
         app, roll = self.app, self.roll

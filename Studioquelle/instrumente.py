@@ -9,7 +9,8 @@ import sampler
 from pegel import RATE
 
 
-SOUNDS = ("Bass", "Pick-Bass", "E-Piano", "Wurli", "Gitarre", "Pluck", "Fläche")
+BASSES = ("Bass", "808", "E-Bass", "Pick-Bass")
+SOUNDS = BASSES + ("E-Piano", "Wurli", "Gitarre", "Pluck", "Fläche")
 DEFAULT_TIMBRE = (55, 40, 22)
 LOW, HIGH = 24, 96
 NAMES = ("C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "B", "H")
@@ -114,31 +115,51 @@ def _strings(sound, pitch, frames, force):
     raise ValueError("Unbekannter Instrumentenklang.")
 
 
+def _bass(sound, pitch, frames, force, brightness):
+    """Phase-locked low end with a short, velocity-dependent filter envelope."""
+    t = np.arange(frames,dtype=np.float64)/RATE
+    hz = 440 * 2**((pitch-69)/12)
+    phase = (2*np.pi*hz)*t
+    drive = (.12+.88*brightness/100)*force**.7
+    if sound=="808":
+        # Integrate an exponentially falling pitch, settling on the played key.
+        phase += 2*np.pi*min(78,hz*1.6)*.012*(-np.expm1(-t/.012))
+        weight = np.exp(-1.28*t)*(.77+.23*np.exp(-25*t))
+        cutoff = drive*(.62+.38*np.exp(-12*t))
+        attack = .0025
+    else:
+        weight = .84+.16*np.exp(-6*t)
+        cutoff = drive*(.54+.46*np.exp(-13*t))
+        attack = .009
+    # Keep the fundamental clear. Low harmonics carry the line on small speakers.
+    body = np.sin(phase)
+    body += cutoff*(.48*np.sin(2*phase)+.36*np.sin(3*phase))
+    body += cutoff**2*(.12*np.sin(4*phase)+.07*np.sin(5*phase))
+    return .285*body*weight,attack
+
+
 def _oscillator(sound, pitch, frames, velocity, brightness, release):
     force = velocity/100
-    if sound in ("Pluck","Fläche"):
+    electronic = sound in ("Bass","808")
+    if electronic:
+        body, attack = _bass(sound,pitch,frames,force,brightness)
+    elif sound in ("Pluck","Fläche"):
         body, attack = _strings(sound, pitch, frames, force)
     elif sound in sampler.MODELS:
         model = sampler.MODELS[sound]
-        # Blend into recorded upper strings outside the bass sample range.
-        bass = model in ("Pick","Finger")
-        if bass and pitch>=52:
-            model = "Nylon"
         body = sampler.sample(model,pitch,velocity,frames)
-        if bass and 44<pitch<52:
-            x = (pitch-44)/8
-            body = body*np.sqrt(1-x)+sampler.sample("Nylon",pitch,velocity,frames)*np.sqrt(x)
-        if bass:
+        if sound in BASSES:
             body = .58*np.tanh(2.15*body)
         attack = .0008
     else:
         raise ValueError("Unbekannter Instrumentenklang.")
-    # First-order high shelf. Keep the low notes present at all settings.
-    db = (brightness-50)*.18 + (force-.96)*5
-    gain = 10**(db/20)
-    pole = np.exp(-2*np.pi*(380 if sound in ("Bass","Pick-Bass") else 1350)/RATE)
-    low = signal.lfilter([1-pole],[1,-pole],body)
-    body = (low + (body-low)*gain) * (force**.86 * gain**(-.18))
+    if not electronic:
+        db = (brightness-50)*.18 + (force-.96)*5
+        gain = 10**(db/20)
+        pole = np.exp(-2*np.pi*(380 if sound in BASSES else 1350)/RATE)
+        low = signal.lfilter([1-pole],[1,-pole],body)
+        body = (low + (body-low)*gain) * gain**(-.18)
+    body *= force**.86
     onset = min(frames,round(attack*RATE))
     body[:onset] *= .5-.5*np.cos(np.linspace(0,np.pi,onset))
     tail = release or min(max(1,frames//2),round(.018*RATE))
@@ -173,7 +194,7 @@ def synthesize(sound, score, timbre=DEFAULT_TIMBRE):
     length = max(n.end for n in score)
     if length > RATE*60*30:
         raise ValueError("Bitte die zusammenhängende Notenfolge in kürzere Abschnitte teilen.")
-    scale = {"Bass":.32, "Pick-Bass":.30, "Pluck":.85, "Fläche":2.1}.get(sound,1)
+    scale = {"Bass":.25, "808":.85, "E-Bass":.32, "Pick-Bass":.30, "Pluck":.85, "Fläche":2.1}.get(sound,1)
     release = round(RATE*scale*(.045+1.35*(sustain/100)**2))
     mono = np.zeros(length+release, np.float32)
     for n in score:

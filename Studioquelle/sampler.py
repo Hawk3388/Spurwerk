@@ -14,7 +14,7 @@ from pegel import RATE
 
 MEDIA = Path(__file__).with_name("medien")
 MODELS = {"E-Piano": "CP80", "Wurli": "EP200", "Gitarre": "Nylon",
-          "Bass": "Finger", "Pick-Bass": "Pick", "Pluck": "Nylon"}
+          "E-Bass": "Finger", "Pick-Bass": "Pick", "Pluck": "Nylon"}
 
 
 @lru_cache(maxsize=1)

@@ -24,6 +24,7 @@ import melodie
 import schnitt
 from arrangement import Arrangement, CLIP_INSET, HEADER_BOTTOM, LEFT, ROW, RULER, timestamp
 from pianoroll import PianoRoll
+from instrumente import BASSES
 from oberflaeche import (BG, PAPER, INK, SOFT, DARK, GRID, LIGHT, ACCENT, SUB, FIELD,
                         EDGE, COLORS, ROLE_ICON, Dropdown, Compare, ExportProgress, Artwork, style, button, label, rule, toggle, dark_titlebar)
 AUDIO = [("Audiodateien", "*.wav *.mp3 *.flac *.ogg *.aif *.aiff *.opus"), ("Alle Dateien", "*.*")]
@@ -324,7 +325,7 @@ class Studio(Arrangement):
         if not self.editable():
             return
         self.stop()
-        prefix = "Bass" if sound=="Bass" else "Melodie"
+        prefix = "Bass" if sound in BASSES else "Melodie"
         n = 1
         while any(t.name==f"{prefix} {n}" for t in self.tracks):
             n += 1
@@ -924,7 +925,7 @@ class Studio(Arrangement):
         c.create_line(left,0,left,height,fill=EDGE)
         for i,t in enumerate(self.tracks):
             y,bottom=self.row_tops[i:i+2]
-            color="#b9a2ff" if t.instrument in ("Bass","Pick-Bass") else COLORS[t.role]
+            color="#b9a2ff" if t.instrument in BASSES else COLORS[t.role]
             selected=i in self.selected_rows()
             row="#27334a" if selected else SUB
             c.create_rectangle(0,y+1,left-1,bottom-1,fill=row,outline="")

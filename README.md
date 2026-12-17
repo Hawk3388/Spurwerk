@@ -18,7 +18,9 @@ Wähle auf der Startseite **Notenspur erstellen** oder im Projekt **+ Spur → B
 - Ziehe einen Balken zum Verschieben oder seinen rechten Rand für die Länge. Rechtsklick löscht. Mit Umschalt+Klick wählst du mehrere Noten, mit Strg+D wiederholst du die Auswahl direkt dahinter.
 - Die Leertaste spielt alle hörbaren Spuren zusammen. Ziehe oben auf der Taktleiste einen Bereich auf und aktiviere **Loop** mit **L**. Mit **Alle Spuren** kehrst du zur Übersicht zurück. Ein Klick in die Notenspur öffnet sie wieder.
 
-**Klang** bietet Bass, Pick-Bass, E-Piano, Wurli, Gitarre, Pluck und Fläche. Über **Formen** regelst du Brillanz, Ausklang und Raum pro Spur. **Anschlag** bestimmt die Stärke der ausgewählten und der nächsten Noten. Beim E-Piano und Wurli wechseln je nach Anschlag die Aufnahmen. Beginne für eine ruhigere Melodie mit „Leise“ und betone einzelne Noten mit „Normal“ oder „Kräftig“.
+**Bass** ist ein runder, gehaltener Synthbass. **808** beginnt mit einem kurzen Tonhöhenabfall und klingt danach langsam aus. Beide erzeugen den Ton ohne Saitenaufnahmen. Für gezupfte Töne wähle **E-Bass**, für einen Plektrumanschlag **Pick-Bass**. Auch bestehende Spuren mit dem Klang „Bass“ spielen ab Version 0.5.1 mit dem Synthbass. Für den gezupften Klang aus 0.5.0 wähle „E-Bass“. Projekte mit „808“ oder „E-Bass“ brauchen mindestens 0.5.1.
+
+Für Melodien gibt es E-Piano, Wurli, Gitarre, Pluck und Fläche. Über **Formen** regelst du Brillanz, Ausklang und Raum pro Spur. **Anschlag** bestimmt die Stärke der ausgewählten und der nächsten Noten. Beim E-Piano und Wurli wechseln je nach Anschlag die Aufnahmen. Beginne für eine ruhigere Melodie mit „Leise“ und betone einzelne Noten mit „Normal“ oder „Kräftig“.
 
 Ziehe mit gedrückter Umschalttaste im freien Raster einen Rahmen um die gewünschte Passage. Die Pfeiltasten verschieben die Auswahl, Umschalt+↑ oder Umschalt+↓ versetzt sie um eine Oktave. Die Position der Noten bleibt beim Ändern des Ausklangs erhalten.
 
