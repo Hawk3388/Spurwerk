@@ -8,6 +8,7 @@ import numpy as np
 import sounddevice as sd
 
 from arrangement import timestamp
+import schnitt
 from instrumente import BASSES, DEFAULT_TIMBRE, HIGH, LOW, Note, SOUNDS, name, retime, synthesize
 from mischpult import RATE
 from oberflaeche import BG, PAPER, INK, SOFT, DARK, LIGHT, ACCENT, SUB, FIELD, button, label, rule
@@ -25,6 +26,8 @@ class PianoRoll(tk.Frame):
         self.app, self.index = studio, index
         self.selection = set()
         self.drag = None
+        self.mouse_x = None
+        self.paste_at_head = True
         self.undo_count = self.redo_count = 0
         self.beat_px = 76
         self.division = 2
@@ -97,7 +100,7 @@ class PianoRoll(tk.Frame):
                                 bg=FIELD,fg=INK,buttonbackground=FIELD,insertbackground=ACCENT,
                                 font=("Segoe UI",11),command=self.set_tempo)
         self.tempo.pack(side="left",ipady=3)
-        self.tempo.bind("<Return>",lambda _:self.set_tempo())
+        self.tempo.bind("<Return>",lambda _:(self.set_tempo(),self.canvas.focus_set()))
         self.tempo.bind("<FocusOut>",lambda _:self.set_tempo())
         label(controls,"BPM   ·   4/4",9,SOFT).pack(side="left",padx=(6,20))
         self.grid_box = choice("Raster",tuple(GRIDS),7,self.set_grid)
@@ -122,7 +125,7 @@ class PianoRoll(tk.Frame):
         c.pack(fill="both",expand=True)
         for event,fn in (("<Configure>",self.resize),("<Button-1>",self.press),
                          ("<B1-Motion>",self.move),("<ButtonRelease-1>",self.release),
-                         ("<Motion>",self.hover),("<Button-3>",self.remove_at),
+                         ("<Motion>",self.hover),("<Leave>",self.unhover),("<Button-3>",self.remove_at),
                          ("<MouseWheel>",self.wheel)):
             c.bind(event,fn)
         for key,dx,dy in (("Left",-1,0),("Right",1,0),("Up",0,1),("Down",0,-1)):
@@ -418,7 +421,11 @@ class PianoRoll(tk.Frame):
         self.canvas.focus_set()
         self.position()
 
+    def unhover(self, _):
+        self.mouse_x = None
+
     def hover(self, e):
+        self.mouse_x = e.x if e.x>=KEY and e.y>=RULER else None
         n = self.hit(e)
         if e.y<RULER or e.x<KEY:
             cursor = "hand2"
@@ -447,6 +454,7 @@ class PianoRoll(tk.Frame):
             if resume:
                 self.app.stop(reveal=False)
             self.seek(start)
+            self.paste_at_head = True
             self.drag = ("ruler",start,resume)
             return
         pitch = self.pitch(e.y)
@@ -562,6 +570,43 @@ class PianoRoll(tk.Frame):
         self.selection = set(notes)
         self.edit(unchanged | self.selection)
 
+    def copy(self):
+        left = min(self.selection).start
+        notes = self.app.note_copy = tuple(sorted(n.shift(-left) for n in self.selection))
+        # The overview pastes the same phrase as a section of a note track.
+        length = max(n.end for n in notes)
+        self.app.clipboard = schnitt.Clipboard(length,(self.track.with_notes(notes),))
+        self.app.copied = None
+        self.paste_at_head = False
+
+    def paste(self):
+        """Insert at the mouse, or at the playhead if it was set after copying."""
+        copied = self.app.note_copy
+        if not copied:
+            self.hint.config(text="Markiere zuerst Noten und kopiere sie mit Strg+C." if not self.app.clipboard else
+                             "In die Piano-Roll passen nur Noten. Füge Aufnahmen in der Übersicht ein.")
+            return
+        if self.mouse_x is None or self.paste_at_head:
+            start = self.frame(self.x(self.app.cursor),True)
+        else:
+            start = self.frame(self.mouse_x)
+        step = self.beat/self.division
+        steps = max(1,math.ceil(max(n.end for n in copied)/step-.01))
+        first = round(start/step)
+        present = set(self.notes)
+        # Repeated pasting continues behind the phrase instead of hiding copies on top of it.
+        while {n.shift(start) for n in copied} <= present:
+            first += steps
+            start = round(first*step)
+        self.selection.clear()
+        pitch = copied[0].pitch
+        if not self.top-self.rows()<pitch<=self.top:
+            self.top = pitch+self.rows()//2
+        if not self.start <= start/self.beat < self.start+self.span()-.5:
+            self.start = max(0,int(start/self.beat)//4*4)
+        self.replace_selection({n.shift(start) for n in copied})
+        self.hint.config(text=f"{len(copied)} {'Note' if len(copied)==1 else 'Noten'} eingefügt · Strg+Z macht den Schritt rückgängig.")
+
     def nudge(self, dx, dy):
         if self.selection:
             self.replace_selection(self.moved(dx,dy))
@@ -599,19 +644,17 @@ class PianoRoll(tk.Frame):
         elif key == "<Control-a>":
             self.selection = set(self.notes)
             self.draw()
-        elif key == "<Control-v>" and self.app.note_copy:
-            self.selection.clear()
-            start = self.frame(self.x(self.app.cursor),True)
-            pitch = self.app.note_copy[0].pitch
-            if not self.top-self.rows()<pitch<=self.top:
-                self.top = pitch+self.rows()//2
-            self.replace_selection({n.shift(start) for n in self.app.note_copy})
+        elif key == "<Control-v>":
+            self.paste()
         elif self.selection:
             left = min(self.selection).start
             if key in ("<Control-c>","<Control-x>"):
-                self.app.note_copy = tuple(n.shift(-left) for n in self.selection)
+                self.copy()
+                copied = f"{len(self.selection)} {'Note' if len(self.selection)==1 else 'Noten'}"
             if key in ("<Delete>","<BackSpace>","<Control-x>","<Control-k>"):
                 self.replace_selection(set())
+            if key in ("<Control-c>","<Control-x>"):
+                self.hint.config(text=copied+" kopiert · Zeige auf die Zielstelle und drücke Strg+V.")
             elif key=="<Control-d>":
                 length = max(n.end for n in self.selection)-left
                 copied = {n.shift(length) for n in self.selection}

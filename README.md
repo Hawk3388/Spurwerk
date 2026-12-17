@@ -8,15 +8,21 @@ Lade **Spurwerk-Setup.exe** für Windows x64 herunter. Der Installer richtet Spu
 
 Öffne **Datei → Einstellungen** oder mit **Strg+,**. Über **Nach Updates suchen** prüfst du die aktuelle stabile GitHub-Version. **Update installieren** lädt das Setup, vergleicht Größe und SHA-256-Prüfsumme und startet Spurwerk nach der Installation neu. Bei offenen Änderungen kannst du vorher speichern oder abbrechen. Auch aus der portablen Ausgabe startet das Update eine Installation für dein Windows-Konto.
 
-Über **Projekt öffnen** (Strg+O) lädst du Audacity-Projekte (`.aup4`, `.aup3`, `.aup`) oder eigene `.songstudio`-Projekte. **Instrumental laden** fügt eine Audiodatei als Beat hinzu. Beim Exportieren als WAV oder MP3 verarbeitet Spurwerk die erkannten Gesangstakes. [Schnellstart und Tastenkürzel](Schnellstart.txt)
+Über **Projekt öffnen** (Strg+O) lädst du Audacity-Projekte (`.aup4`, `.aup3`, `.aup`) oder eigene `.songstudio`-Projekte. Über **Spur hinzufügen** lädst du Instrumental, Gesang, Keyboard oder Melodievorlage, startest eine Aufnahme oder legst eine Notenspur an. Beim Exportieren als WAV oder MP3 verarbeitet Spurwerk die erkannten Gesangstakes. [Schnellstart und Tastenkürzel](Schnellstart.txt)
+
+## Aufnehmen, kopieren und einfügen
+
+**Aufnehmen** (R) legt eine neue Gesangsspur an und hebt sie während der Aufnahme rot hervor. Ist bereits eine Gesangs- oder Keyboardspur ausgewählt, landet die Aufnahme dort. Den Eingang wählst du über **Spur hinzufügen → Mikrofon oder Keyboard …**.
+
+Markiere einen Bereich, kopiere ihn mit **Strg+C**, klicke an die Zielstelle und füge ihn mit **Strg+V** ein. Ohne neue Zielstelle setzt Spurwerk die Kopie direkt hinter das Original. Ein Klick unter die letzte Spur fügt auf einer neuen Spur ein. Noten und Aufnahmen bleiben immer auf getrennten Spuren.
 
 ## Bass und Melodie schreiben
 
-Wähle auf der Startseite **Notenspur erstellen** oder im Projekt **+ Spur → Bass-Spur hinzufügen** oder **Melodiespur hinzufügen**. In der Piano-Roll läuft die Zeit nach rechts. Je höher ein Balken liegt, desto höher klingt der Ton.
+Wähle auf der Startseite **Notenspur erstellen** oder im Projekt **Spur hinzufügen → Bass** oder **Melodie**. In der Piano-Roll läuft die Zeit nach rechts. Je höher ein Balken liegt, desto höher klingt der Ton.
 
 - Klicke links auf eine Taste zum Vorhören. Klicke ins Raster für eine Note oder ziehe für einen längeren Ton. Mehrere Töne übereinander ergeben einen Akkord.
 - Ziehe einen Balken zum Verschieben oder seinen rechten Rand für die Länge. Rechtsklick löscht. Mit Umschalt+Klick wählst du mehrere Noten, mit Strg+D wiederholst du die Auswahl direkt dahinter.
-- Die Leertaste spielt alle hörbaren Spuren zusammen. Ziehe oben auf der Taktleiste einen Bereich auf und aktiviere **Loop** mit **L**. Mit **Alle Spuren** kehrst du zur Übersicht zurück. Ein Klick in die Notenspur öffnet sie wieder.
+- Die Leertaste spielt alle hörbaren Spuren zusammen. Ziehe oben auf der Taktleiste einen Bereich auf und aktiviere **Loop** mit **L**. Mit **Alle Spuren** kehrst du zur Übersicht zurück. **Noten bearbeiten** oben in der Notenspur oder ein Doppelklick öffnet sie wieder.
 
 **Bass** ist ein runder, gehaltener Synthbass. **808** beginnt mit einem kurzen Tonhöhenabfall und klingt danach langsam aus. Beide erzeugen den Ton ohne Saitenaufnahmen. Für gezupfte Töne wähle **E-Bass**, für einen Plektrumanschlag **Pick-Bass**. Auch bestehende Spuren mit dem Klang „Bass“ spielen ab Version 0.5.1 mit dem Synthbass. Für den gezupften Klang aus 0.5.0 wähle „E-Bass“. Projekte mit „808“ oder „E-Bass“ brauchen mindestens 0.5.1.
 
@@ -38,7 +44,7 @@ Startpunkt, Stimmung und Pegel jeder Aufnahme stehen in `Studioquelle/medien/Abg
 
 Beim Laden oder Aufnehmen von Gesang passt Spurwerk den Pegel jedes Takes an die gleichzeitig spielende Musik an. Die Originalaufnahme bleibt erhalten. **Auto-Pegel · Korrektur** regelt die Lautstärke relativ zum automatischen Vorschlag. Über **Stimme → Mehr → Pegel zur Musik** kannst du den Abgleich ausschalten.
 
-Wähle die Gesangsspur und starte unter **Stimme** mit **Natürlich**. Unter **Mehr** findest du die Tonart, die Melodievorlage und weitere Klangregler. Markiere einen Refrain und aktiviere **Loop** mit **L**. Der Regler **Original / Auto-Tune** oben macht die Bearbeitung beim Abspielen hörbar. Er verändert den Export nicht. Für den vollständig gemasterten Referenz-Automix wähle **Datei → Exportklang vorhören**. **Spur ohne Effekte** deaktiviert die Bearbeitung einer einzelnen Spur auch im Export.
+Wähle die Gesangsspur und starte unter **Stimme** mit **Natürlich**. Unter **Mehr** findest du die Tonart, die Melodievorlage und weitere Klangregler. Markiere einen Refrain und aktiviere **Loop** mit **L**. Der Regler **Original / Auto-Tune** unten macht die Bearbeitung beim Abspielen hörbar. Er verändert den Export nicht. Für den vollständig gemasterten Referenz-Automix wähle **Datei → Exportklang vorhören**. **Spur ohne Effekte** deaktiviert die Bearbeitung einer einzelnen Spur auch im Export.
 
 Über **Stumm** kannst du die Melodievorlage mithören. **Aktiv** bestimmt unabhängig davon, ob sie zur Tonhöhenkorrektur dient. Die Vorlage selbst bleibt aus dem Export heraus. In den **Einstellungen** kannst du Eingang und Ausgang für Aufnahme und Wiedergabe auswählen.
 

@@ -1,4 +1,5 @@
 """Mausgesten und Transport über die Studio-Oberfläche, mit simuliertem Audiogerät."""
+import gc
 import sys
 import tempfile
 import tkinter as tk
@@ -32,6 +33,9 @@ class ArrangementTests(unittest.TestCase):
         cls.studio.closed = True
         cls.studio.executor.shutdown(wait=True,cancel_futures=True)
         cls.root.destroy()
+        # Collect Tk objects here. A worker thread of the next window must not free them.
+        del cls.studio, cls.root
+        gc.collect()
 
     def setUp(self):
         app = self.studio
@@ -118,8 +122,14 @@ class ArrangementTests(unittest.TestCase):
         old=self.root.geometry()
         try:
             self.root.geometry("940x620")
-            app.add_empty_track(1,"Gesang")
+            app.add_empty_track(1)
+            app.edit(tune=True)
             self.root.update()
+            bar = [w for w in app.toolbar.winfo_children() if w.winfo_manager()]
+            self.assertTrue(all(w.winfo_ismapped() and w.winfo_width()>=min(w.winfo_reqwidth(),9) for w in bar))
+            self.assertLessEqual(max(w.winfo_x()+w.winfo_width() for w in bar),app.toolbar.winfo_width())
+            packed = sorted((w.winfo_x(),w.winfo_x()+w.winfo_width()) for w in bar)
+            self.assertTrue(all(a[1]<=b[0] for a,b in zip(packed,packed[1:])))
             self.assertTrue(all(app.zoom_items[k].winfo_ismapped() for k in ("−","+")))
             self.assertFalse(app.advanced)
             self.assertIsNone(app.hint)
@@ -230,13 +240,13 @@ class ArrangementTests(unittest.TestCase):
     def test_dropdown_disabled_items_and_keyboard_navigation(self):
         app = self.studio
         app.clipboard = None
-        app.edit_anchor.invoke()
+        app.edit_btn.invoke()
         self.root.update()
         menu = app.edit_menu
-        self.assertNotIn(1,menu.rows)
+        self.assertNotIn(menu.index("Kopieren"),menu.rows)
         menu.step(1)
-        self.assertEqual(menu.current,0)
-        menu.choose(0)
+        self.assertEqual(menu.current,menu.index("Alles auswählen"))
+        menu.choose(menu.current)
         self.assertIsNone(menu.popup)
         self.assertEqual(app.region,(0,app.duration()))
         self.assertIsNone(app.root.grab_current())
@@ -291,12 +301,14 @@ class ArrangementTests(unittest.TestCase):
 
     def test_two_takes_keep_start_and_selection(self):
         app = self.studio
-        app.record_role = "Keyboard"
+        old_role,old_listen = app.record_role,app.listen
+        app.record_role,app.listen = "Keyboard",False
+        self.addCleanup(lambda:vars(app).update(record_role=old_role,listen=old_listen))
         self.mouse("<Button-1>",app.x_at(RATE)+3)
         self.mouse("<ButtonRelease-1>",app.x_at(3*RATE)-3)
         with patch("transport.audio_rate",return_value=(RATE,0)), patch("transport.sd.InputStream"):
             for _ in range(2):
-                app.transport.begin(app.mix,app.cursor,None,0,1,False)
+                app.begin_recording(0,None)
                 frames = np.ones((1024,1),dtype="float32")*.1
                 app.transport.input(frames,len(frames),None,SimpleNamespace(input_overflow=False))
                 app.stop()
@@ -305,6 +317,146 @@ class ArrangementTests(unittest.TestCase):
                 self.assertEqual(app.region,(RATE,3*RATE))
                 self.assertEqual(app.tracks[-1].stop,1024)
 
+    def test_recording_shows_a_new_track_and_never_touches_the_beat(self):
+        app = self.studio
+        beat,keys = app.tracks
+        app.record_role = "Gesang"
+        old_input,old_listen = app.input_id,app.listen
+        app.input_id,app.listen = 42,False
+        try:
+            with patch("transport.audio_rate",return_value=(RATE,0)), patch("transport.sd.InputStream"):
+                for select in (0,-1):
+                    app.reset_project((beat,keys),None)
+                    app.selected,app.cursor = select,RATE
+                    app.record_btn.invoke()
+                    self.assertEqual([t.name for t in app.tracks],["Beat","Einsatz","Gesang 1"])
+                    self.assertEqual((app.record_row,app.selected),(2,2))
+                    texts = [app.board.itemcget(i,"text") for i in app.board.find_all() if app.board.type(i)=="text"]
+                    self.assertIn("●  Nimmt auf",texts)
+                    self.assertIn("Gesang 1",app.status["text"])
+                    chunk = np.full((2048,1),.3,np.float32)
+                    app.transport.input(chunk,len(chunk),None,SimpleNamespace(input_overflow=False))
+                    app.mark_cursor()
+                    self.assertTrue(any(app.board.itemcget(i,"fill")=="#ffaba8" for i in app.board.find_withtag("cursor")))
+                    app.record_btn.invoke()
+                    self.assertEqual(app.tracks[:2],(beat,keys))
+                    self.assertEqual((app.tracks[2].offset,app.tracks[2].stop),(RATE,2048))
+                    app.undo()
+                    self.assertEqual(app.tracks,(beat,keys))
+                    app.redo()
+                    self.assertEqual(len(app.tracks),3)
+                # Stopping before any sound arrives leaves the project as it was.
+                app.reset_project((beat,keys),None)
+                app.record_btn.invoke()
+                app.stop()
+                self.assertEqual(app.tracks,(beat,keys))
+                self.assertFalse(app.undo_stack)
+        finally:
+            app.input_id,app.listen = old_input,old_listen
+
+    def test_copy_then_paste_at_click_behind_itself_and_below_the_tracks(self):
+        app = self.studio
+        def click(x,y):
+            type(self).event_time += 600
+            for event in ("<Button-1>","<ButtonRelease-1>"):
+                app.board.event_generate(event,x=round(x),y=round(y),time=self.event_time)
+        title = RULER+ROW+9
+        click(app.x_at(2*RATE),title)
+        app.range_edit("copy")
+        # Without a new position the copy goes behind the original, again and again.
+        for n in (2,3):
+            app.range_edit("paste")
+            self.assertEqual([c.offset for c in app.tracks[1].clips],[RATE+2*RATE*i for i in range(n)])
+        app.undo()
+        app.undo()
+        click(app.x_at(5*RATE),RULER+ROW+60)
+        app.range_edit("paste")
+        self.assertAlmostEqual(app.tracks[1].clips[-1].offset,5*RATE,delta=RATE//50)
+        app.undo()
+        click(app.x_at(4*RATE),app.row_tops[-1]+40)
+        self.assertEqual((app.selected,app.region),(-1,None))
+        app.range_edit("paste")
+        self.assertEqual(len(app.tracks),3)
+        self.assertAlmostEqual(app.tracks[2].offset,4*RATE,delta=RATE//50)
+
+    def test_notes_and_audio_share_one_clipboard_but_no_track(self):
+        from instrumente import Note
+        app = self.studio
+        lane = Track.instrument_track("Melodie 1","Pluck").with_notes([Note(0,RATE,60),Note(RATE,2*RATE,64)])
+        app.reset_project((app.tracks[0],lane),None)
+        self.root.update_idletasks()
+        app.press(SimpleNamespace(x=40,y=app.row_tops[1]+20,state=0))
+        app.release(SimpleNamespace(x=40,y=app.row_tops[1]+20,state=0))
+        app.range_edit("copy")
+        self.assertEqual(app.note_copy,lane.notes)
+        # A click inside the notes sets the playhead and stays in the overview.
+        for x,y in ((app.x_at(4*RATE),app.row_tops[1]+60),):
+            app.press(SimpleNamespace(x=x,y=y,state=0))
+            app.release(SimpleNamespace(x=x,y=y,state=0))
+        self.assertIsNone(app.roll)
+        app.range_edit("paste")
+        self.assertEqual([n.pitch for n in app.tracks[1].notes],[60,64,60,64])
+        app.selected,app.rows,app.region = 0,(0,),None
+        app.range_edit("paste")
+        self.assertEqual(app.tracks[0].instrument,"")
+        self.assertEqual(len(app.tracks[0].clips),1)
+        self.assertEqual(app.tracks[2].instrument,"Pluck")
+
+    def test_shortcuts_work_with_caps_lock(self):
+        app = self.studio
+        for key in ("c","C","v","V","x","s","S"):
+            self.assertTrue(self.root.bind(f"<Control-{key}>"))
+
+    def test_each_function_has_one_place(self):
+        app = self.studio
+        def entries(menu):
+            return [menu.entrycget(i,"label") for i in range(menu.index("end")+1) if menu.type(i)!="separator"]
+        labels = sum((entries(m) for m in (app.file_menu,app.edit_menu,app.track_menu,app.lane_menu)),[])
+        self.assertEqual(len(labels),len(set(labels)))
+        def captions(parent):
+            for w in parent.winfo_children():
+                if w.winfo_class()=="TButton" and w.cget("text").strip():
+                    yield w.cget("text").replace("▾","").strip()
+                yield from captions(w)
+        bar = list(captions(app.toolbar.master))
+        self.assertEqual(sorted(bar),sorted(["Datei","Bearbeiten","Aufnehmen","Loop","Spur hinzufügen","Exportieren"]))
+
+    def test_dialogs_use_the_own_window_and_return_answers(self):
+        from oberflaeche import Window, message, prompt
+        root = self.root
+        def answer(action):
+            def run():
+                win = root.grab_current()
+                self.assertIsInstance(win,Window)
+                self.assertTrue(win.overrideredirect())
+                action(win)
+            root.after(60,run)
+        def press(text):
+            def find(w):
+                for child in w.winfo_children():
+                    if child.winfo_class()=="TButton" and child.cget("text")==text:
+                        return child
+                    if found := find(child):
+                        return found
+            return lambda win:find(win).invoke()
+        choices = (("Ja",True),("Nein",False))
+        for text, value in (("Ja",True),("Nein",False),("✕",None)):
+            answer(press(text))
+            self.assertIs(message(root,"Frage","Text",choices),value)
+        answer(press("Übernehmen"))
+        self.assertEqual(prompt(root,"Name","Name","Lead"),"Lead")
+        answer(press("Abbrechen"))
+        self.assertIsNone(prompt(root,"Name","Name","Lead"))
+        self.assertIsNone(root.grab_current())
+        # A message above another dialog gives the input back to it.
+        below = Window(root,"Unten")
+        below.present()
+        answer(press("OK"))
+        message(below,"Oben","Text")
+        self.assertEqual(root.grab_current(),below)
+        below.dismiss()
+        self.assertIsNone(root.grab_current())
+
     def test_empty_space_context_menu_records_into_clicked_mono_lane(self):
         app=self.studio
         app.reset_project([],None)
@@ -312,7 +464,7 @@ class ArrangementTests(unittest.TestCase):
         with patch.object(app.track_menu,"tk_popup") as popup:
             app.context_menu(event)
             popup.assert_called_once()
-        app.track_menu.invoke("Mono-Spur hinzufügen")
+        app.track_menu.invoke("Leere Mono-Spur")
         self.assertEqual((len(app.tracks),app.tracks[0].channels,app.tracks[0].clips),(1,1,()))
         self.mouse("<Button-1>",app.x_at(3*RATE))
         self.mouse("<ButtonRelease-1>",app.x_at(3*RATE))
@@ -347,7 +499,7 @@ class ArrangementTests(unittest.TestCase):
     def test_stereo_lanes_draw_two_independent_waveforms_at_each_zoom(self):
         app=self.studio
         app.reset_project([],None)
-        app.track_menu.invoke("Stereo-Spur hinzufügen")
+        app.track_menu.invoke("Leere Stereo-Spur")
         old_input,old_listen=app.input_id,app.listen
         app.input_id,app.listen=42,False
         try:
@@ -373,7 +525,7 @@ class ArrangementTests(unittest.TestCase):
             self.assertGreater(max(ly)-min(ly),10)
             self.assertLess(max(ly),min(ry))
             self.assertEqual(max(ry),min(ry))
-        app.track_menu.invoke("Mono-Spur hinzufügen")
+        app.track_menu.invoke("Leere Mono-Spur")
         self.assertEqual(app.row_at(app.row_tops[1]-1),0)
         self.assertEqual(app.row_at(app.row_tops[1]+1),1)
 

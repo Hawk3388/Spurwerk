@@ -1,5 +1,6 @@
 """Instrumentenspuren im Editor, Projekt und fertigen Audiomix."""
 from dataclasses import replace
+import gc
 from pathlib import Path
 import sys
 import tempfile
@@ -218,7 +219,7 @@ class RollTests(unittest.TestCase):
             mock = patch(target,return_value=(RATE,2)) if target.endswith("rate") else patch(target)
             mock.start()
             self.addCleanup(mock.stop)
-        self.app.track_menu.invoke("Bass-Spur hinzufügen")
+        self.app.track_menu.invoke("Bass")
         self.root.update()
         self.roll = self.app.roll
         self.canvas = self.roll.canvas
@@ -230,6 +231,9 @@ class RollTests(unittest.TestCase):
         self.app.closed = True
         self.app.executor.shutdown(wait=True,cancel_futures=True)
         self.root.destroy()
+        # Collect Tk objects here. A worker thread of the next window must not free them.
+        del self.app, self.roll, self.canvas, self.root
+        gc.collect()
 
     def gesture(self,x,y,dx=0,dy=0):
         self.clock += 1000
@@ -284,7 +288,7 @@ class RollTests(unittest.TestCase):
         self.key("<Escape>")
         self.assertIsNone(app.roll)
         self.assertTrue(app.board.find_withtag("note"))
-        app.track_menu.invoke("Melodiespur hinzufügen")
+        app.track_menu.invoke("Melodie")
         self.root.update()
         other = app.roll
         self.assertEqual(other.ghosts,app.tracks[0].notes)
@@ -299,10 +303,39 @@ class RollTests(unittest.TestCase):
         self.assertEqual(app.tracks[1].instrument,"Fläche")
         other.leave()
         self.root.update()
-        app.board.event_generate("<Button-1>",x=LEFT+5,y=app.row_tops[0]+45,time=20000)
+        app.board.event_generate("<Button-1>",x=LEFT+5,y=app.row_tops[0]+10,time=20000)
         self.root.update()
         self.assertEqual(app.roll.notes,(Note(RATE,2*RATE,38,55),))
         self.assertEqual(app.roll.track.bpm,60)
+
+    def test_paste_at_mouse_at_playhead_and_behind(self):
+        app,roll = self.app,self.roll
+        roll.paste()
+        self.assertIn("Markiere zuerst",roll.hint["text"])
+        self.gesture(KEY+5,roll.y(36)+10)
+        self.gesture(KEY+45,roll.y(38)+10)
+        step = RATE//4
+        self.key("<Control-a>")
+        self.key("<Control-c>")
+        roll.mouse_x = None
+        for count in (4,6):
+            self.key("<Control-v>")
+            self.assertEqual([n.start for n in roll.notes],[i*step for i in range(count)])
+        roll.mouse_x = KEY+roll.beat_px*5+3
+        self.key("<Control-v>")
+        self.assertEqual([n.start for n in roll.notes][-2:],[10*step,11*step])
+        # A playhead set after copying wins over the mouse.
+        self.canvas.event_generate("<Button-1>",x=KEY+roll.beat_px*7,y=10,time=90000)
+        self.canvas.event_generate("<ButtonRelease-1>",x=KEY+roll.beat_px*7,y=10,time=90050)
+        roll.mouse_x = KEY+30
+        self.key("<Control-v>")
+        self.assertEqual([n.start for n in roll.notes][-2:],[14*step,15*step])
+        # The same phrase is available in the overview.
+        self.assertEqual([n.pitch for n in app.clipboard.lanes[0].notes],[36,38])
+        roll.leave()
+        app.selected,app.rows,app.region = -1,(),None
+        app.range_edit("paste")
+        self.assertEqual([n.pitch for n in app.tracks[1].notes],[36,38])
 
     def test_transport_and_live_edits(self):
         app,roll = self.app,self.roll

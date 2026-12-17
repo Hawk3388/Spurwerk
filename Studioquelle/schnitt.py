@@ -60,10 +60,13 @@ def paste(tracks, rows, left, right, clipboard):
         raise ValueError("Wähle eine Zielspur oder genauso viele Spuren wie beim Kopieren.")
     if len(targets) == 1 and len(sources) > 1:
         targets = list(range(targets[0], min(len(tracks), targets[0]+len(sources))))
+    filled = []
     for n, source in enumerate(sources):
-        if n == len(targets):
-            targets.append(len(tracks))
+        i = targets[n] if n < len(targets) else len(tracks)
+        # Notes and recordings cannot share a track. Keep both on their own.
+        if i == len(tracks) or bool(tracks[i].instrument) != bool(source.instrument):
+            i = len(tracks)
             tracks.append(source.with_clips(()))
-        i = targets[n]
         tracks[i] = splice(tracks[i], left, right, source.clips, clipboard.length)
-    return tracks, tuple(targets)
+        filled.append(i)
+    return tracks, tuple(filled)

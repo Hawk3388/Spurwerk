@@ -1,15 +1,14 @@
 """Spurwerk preferences and update dialog."""
 from pathlib import Path
-import sys
 import json
 from sounddevice import PortAudioError
 from transport import devices
 from threading import Event
 import tkinter as tk
-from tkinter import ttk, messagebox
+from tkinter import ttk
 
 from mischpult import atomic_file
-from oberflaeche import BG, PAPER, INK, SOFT, ACCENT, FIELD, LIGHT, button, label, dark_titlebar
+from oberflaeche import BG, PAPER, INK, SOFT, ACCENT, FIELD, LIGHT, Window, button, label, message
 import updates
 from version import VERSION
 
@@ -48,24 +47,14 @@ def saved_devices():
     return None, None
 
 
-class Settings(tk.Toplevel):
+class Settings(Window):
     def __init__(self, studio):
-        super().__init__(studio.root)
+        super().__init__(studio.root, "Einstellungen")
         self.studio = studio
         self.cancelled = Event()
         self.available = None
         self.running = False
-        self.title("Einstellungen")
-        self.transient(studio.root)
-        self.resizable(False, False)
-        self.configure(bg=BG, padx=24, pady=20)
-        self.protocol("WM_DELETE_WINDOW", self.dismiss)
-        self.bind("<Escape>", lambda _: self.dismiss())
-        if sys.platform == "win32":
-            self.after_idle(lambda: dark_titlebar(self) if self.winfo_exists() else None)
-
-        label(self, "Einstellungen", 18, INK, True).pack(anchor="w", pady=(0, 16))
-        preferences = tk.Frame(self, bg=PAPER, padx=18, pady=16)
+        preferences = tk.Frame(self.body, bg=PAPER, padx=18, pady=16)
         preferences.pack(fill="x")
         label(preferences, "Standardformat für den Export", 10, INK, True).pack(side="left")
         self.format = ttk.Combobox(preferences, state="readonly", width=16,
@@ -74,7 +63,7 @@ class Settings(tk.Toplevel):
         self.format.pack(side="right", padx=(22, 0))
         self.format.bind("<<ComboboxSelected>>", self.save_format)
 
-        audio = tk.Frame(self, bg=PAPER, padx=18, pady=14)
+        audio = tk.Frame(self.body, bg=PAPER, padx=18, pady=14)
         audio.pack(fill="x", pady=(12, 0))
         label(audio, "Audiogeräte", 11, INK, True).pack(anchor="w")
         self.selectors = []
@@ -96,7 +85,7 @@ class Settings(tk.Toplevel):
             self.selectors.append(box)
         label(audio, "Für Aufnahmen mit Begleitung denselben Treibertyp wählen.", 9, SOFT).pack(anchor="w", pady=(8,0))
 
-        card = tk.Frame(self, bg=PAPER, padx=18, pady=18)
+        card = tk.Frame(self.body, bg=PAPER, padx=18, pady=18)
         card.pack(fill="x", pady=(12, 0))
         title = tk.Frame(card, bg=PAPER)
         title.pack(fill="x")
@@ -112,22 +101,17 @@ class Settings(tk.Toplevel):
         self.progress = ttk.Progressbar(card, style="Update.Horizontal.TProgressbar")
         self.action = button(card, "Nach Updates suchen", self.run_action, ACCENT, BG)
         self.action.pack(anchor="w", pady=(4, 0))
-        self.dismiss_button = button(self, "Schließen", self.dismiss, FIELD, INK)
+        self.dismiss_button = button(self.body, "Schließen", self.dismiss, FIELD, INK)
         self.dismiss_button.pack(anchor="e", pady=(16, 0))
         credits = button(title,"Klänge",self.show_credits,PAPER,SOFT)
         credits.place(relx=1,y=5,anchor="ne")
-        self.update_idletasks()
-        x = studio.root.winfo_rootx() + (studio.root.winfo_width() - self.winfo_reqwidth()) // 2
-        y = studio.root.winfo_rooty() + (studio.root.winfo_height() - self.winfo_reqheight()) // 2
-        self.geometry(f"+{max(0,x)}+{max(0,y)}")
-        self.grab_set()
-        self.action.focus_set()
+        self.present(self.action)
 
     def show_credits(self):
         media = Path(__file__).with_name("medien")
         text = "\n\n".join((media/f).read_text(encoding="utf-8").strip()
                            for f in ("E-Pianos.txt","Saiten.txt"))
-        messagebox.showinfo("Instrumente und Lizenzen",text,parent=self)
+        message(self,"Instrumente und Lizenzen",text)
 
     def save_devices(self, _):
         selected = [options[box.current()] for options, box in zip(self.options, self.selectors)]

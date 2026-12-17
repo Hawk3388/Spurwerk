@@ -45,31 +45,6 @@ class Artwork:
                 root.tk.call(icon,"copy",atlas,"-from",20*i,20*row,20*i+20,20*row+20)
                 self.symbols[name,tone]=icon
 
-        # Thin strokes on the editor toolbar, antialiased for crisp diagonals.
-        paths={
-            "split":[(9.5,2,9.5,18),(6,5,3,5,3,15,6,15),(13,5,16,5,16,15,13,15)],
-            "cut":[(6,7,16,16),(6,13,16,4)],
-            "copy":[(7,7,16,7,16,17,7,17,7,7),(4,13,3,13,3,3,12,3,12,4)],
-            "paste":[(6,4,3,4,3,17,16,17,16,4,13,4),(7,3,12,3,12,6,7,6,7,3),
-                     (7,10,12,10),(7,13,11,13)]}
-        for name,lines in paths.items():
-            segments=[(x,y,u-x,v-y) for line in lines for x,y,u,v in zip(line[::2],line[1::2],line[2::2],line[3::2])]
-            for tone,fg in (("light",LIGHT),("disabled","#556178")):
-                icon=tk.PhotoImage(master=root,width=20,height=20)
-                for x in range(20):
-                    for y in range(20):
-                        distance=20.
-                        for a,b,dx,dy in segments:
-                            f=max(0,min(1,((x-a)*dx+(y-b)*dy)/(dx*dx+dy*dy)))
-                            distance=min(distance,math.hypot(x-a-f*dx,y-b-f*dy))
-                        if name=="cut":
-                            distance=min(distance,*(abs(math.hypot(x-4,y-c)-2.4) for c in (5,15)))
-                        if distance<1.3:
-                            opacity=min(1.,1.3-distance)
-                            rgb=[round(int(fg[i:i+2],16)*opacity+int(SUB[i:i+2],16)*(1-opacity)) for i in (1,3,5)]
-                            icon.put("#%02x%02x%02x"%tuple(rgb),to=(x,y))
-                self.symbols[name,tone]=icon
-
     def icon(self,name,tone="light"):
         return self.symbols[name,tone]
 
@@ -117,12 +92,17 @@ class Dropdown(tk.Menu):
         super().__init__(anchor, tearoff=False)
         self.prepare = prepare
         self.popup = None
+        self.headings = set()
         if isinstance(anchor, ttk.Button):
             anchor.configure(command=self.open)
             anchor.bind("<Down>", lambda _: self.open())
 
-    def open(self):
-        w = self.master
+    def add_heading(self, text):
+        self.add_command(label=text, state="disabled")
+        self.headings.add(self.index("end"))
+
+    def open(self, anchor=None):
+        w = anchor or self.master
         self.tk_popup(w.winfo_rootx(), w.winfo_rooty()+w.winfo_height()+5)
 
     def tk_popup(self, x, y):
@@ -141,6 +121,9 @@ class Dropdown(tk.Menu):
         for i in range(self.index("end")+1):
             if self.type(i) == "separator":
                 tk.Frame(panel, bg=EDGE, height=1).pack(fill="x", padx=8, pady=4)
+                continue
+            if i in self.headings:
+                label(panel, self.entrycget(i,"label"), 9, SOFT, True).pack(anchor="w", padx=10, pady=(8 if i else 3,2))
                 continue
             enabled = self.entrycget(i, "state") != "disabled"
             row = tk.Frame(panel, bg=PAPER, padx=10, pady=5, cursor="hand2" if enabled else "")
@@ -243,17 +226,110 @@ class Compare(tk.Frame):
         c.create_oval(x-6,6,x+6,18,fill=INK,outline="")
 
 
-class ExportProgress(tk.Toplevel):
-    def __init__(self, root, filename, preview=False):
+class Window(tk.Toplevel):
+    """Every Spurwerk dialog: own title row, no system frame, always above its parent."""
+    def __init__(self, root, title, closable=True):
         super().__init__(root, bg=EDGE, padx=1, pady=1)
         self.withdraw()
         self.transient(root)
         self.overrideredirect(True)
-        self.protocol("WM_DELETE_WINDOW", lambda: None)
-        card = tk.Frame(self, bg=PAPER, padx=26, pady=22)
-        card.pack()
-        label(card, "Exportklang vorbereiten" if preview else "Mix exportieren", 15, INK, True).pack(anchor="w")
-        label(card, filename if len(filename) < 51 else filename[:38]+"…"+filename[-10:], 10, SOFT).pack(anchor="w", pady=(4, 20))
+        self.parent, self.previous = root, ""
+        self.protocol("WM_DELETE_WINDOW", self.dismiss if closable else lambda: None)
+        card = tk.Frame(self, bg=BG)
+        card.pack(fill="both", expand=True)
+        head = tk.Frame(card, bg=BG, padx=22, pady=14)
+        head.pack(fill="x")
+        heading = label(head, title, 15, INK, True)
+        heading.pack(side="left")
+        if closable:
+            button(head, "✕", self.dismiss, BG, SOFT).pack(side="right", padx=(30,0))
+            self.bind("<Escape>", lambda _: self.dismiss())
+        for w in (head, heading):
+            w.bind("<Button-1>", self.hold)
+            w.bind("<B1-Motion>", self.drag)
+        self.body = tk.Frame(card, bg=BG)
+        self.body.pack(fill="both", expand=True, padx=22, pady=(0,20))
+
+    def hold(self, event):
+        self.grip = event.x_root-self.winfo_x(), event.y_root-self.winfo_y()
+
+    def drag(self, event):
+        self.geometry(f"+{event.x_root-self.grip[0]}+{event.y_root-self.grip[1]}")
+
+    def present(self, focus=None):
+        self.update_idletasks()
+        top = self.parent.winfo_toplevel()
+        x = top.winfo_rootx() + (top.winfo_width() - self.winfo_reqwidth()) // 2
+        y = top.winfo_rooty() + (top.winfo_height() - self.winfo_reqheight()) // 2
+        self.geometry(f"+{max(0,x)}+{max(0,y)}")
+        self.deiconify()
+        # A message can open above another dialog. Hand the input back afterwards.
+        self.previous = str(self.tk.call("grab", "current", self._w) or "")
+        self.grab_set()
+        (focus or self).focus_force()
+
+    def dismiss(self):
+        self.destroy()
+
+    def destroy(self):
+        super().destroy()
+        try:
+            if self.previous and int(self.tk.call("winfo", "exists", self.previous)):
+                self.tk.call("grab", "set", self.previous)
+                self.tk.call("focus", "-force", self.previous)
+        except tk.TclError:
+            pass
+
+
+def message(root, title, text, choices=(("OK", True),)):
+    """Ask and wait. Return the chosen value, or None after Escape or the close button."""
+    win = Window(root, title)
+    answer = []
+    body = label(win.body, text, 10, LIGHT)
+    body.config(wraplength=470, justify="left")
+    body.pack(anchor="w", pady=(0,20))
+    row = tk.Frame(win.body, bg=BG)
+    row.pack(fill="x")
+    def choose(value):
+        answer.append(value)
+        win.destroy()
+    for i, (caption, value) in enumerate(choices):
+        w = button(row, caption, lambda v=value: choose(v), *((FIELD, INK) if i else (ACCENT, BG)))
+        w.config(padding=(16,6))
+        w.pack(side="right", padx=(8,0))
+        w.bind("<Return>", lambda _, v=value: choose(v))
+        if not i:
+            first = w
+    win.present(first)
+    root.wait_window(win)
+    return answer[0] if answer else None
+
+
+def prompt(root, title, caption, value=""):
+    win = Window(root, title)
+    answer = []
+    label(win.body, caption, 10, LIGHT).pack(anchor="w", pady=(0,6))
+    field = tk.Entry(win.body, width=42, bg=FIELD, fg=INK, insertbackground=ACCENT, relief="flat",
+                     selectbackground="#21645c", selectforeground=INK, font=("Segoe UI",11))
+    field.insert(0, value)
+    field.select_range(0, "end")
+    field.pack(fill="x", ipady=6, pady=(0,20))
+    def accept(_=None):
+        answer.append(field.get())
+        win.destroy()
+    field.bind("<Return>", accept)
+    button(win.body, "Übernehmen", accept, ACCENT, BG).pack(side="right")
+    button(win.body, "Abbrechen", win.dismiss).pack(side="right", padx=8)
+    win.present(field)
+    root.wait_window(win)
+    return answer[0] if answer else None
+
+
+class ExportProgress(Window):
+    def __init__(self, root, filename, preview=False):
+        super().__init__(root, "Exportklang vorbereiten" if preview else "Mix exportieren", closable=False)
+        card = self.body
+        label(card, filename if len(filename) < 51 else filename[:38]+"…"+filename[-10:], 10, SOFT).pack(anchor="w", pady=(0, 20))
         ttk.Style(self).configure("Mix.Horizontal.TProgressbar", background=ACCENT, troughcolor=FIELD,
                                   borderwidth=0, thickness=8)
         self.bar = ttk.Progressbar(card, style="Mix.Horizontal.TProgressbar", length=365)
@@ -262,13 +338,7 @@ class ExportProgress(tk.Toplevel):
         self.percent.pack(side="right")
         self.stage = label(card, "Mix vorbereiten", 10, LIGHT)
         self.stage.pack(side="left")
-        self.update_idletasks()
-        x = root.winfo_rootx() + (root.winfo_width() - self.winfo_reqwidth()) // 2
-        y = root.winfo_rooty() + (root.winfo_height() - self.winfo_reqheight()) // 2
-        self.geometry(f"+{x}+{y}")
-        self.deiconify()
-        self.grab_set()
-        self.focus_set()
+        self.present()
 
     def advance(self, step):
         value, text = step

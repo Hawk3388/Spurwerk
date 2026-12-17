@@ -8,7 +8,7 @@ import numpy as np
 
 import schnitt
 from mischpult import RATE
-from oberflaeche import Dropdown, ACCENT, COLORS, DARK, EDGE, FIELD, INK, LIGHT, SOFT, button, label
+from oberflaeche import ACCENT, COLORS, EDGE, FIELD, INK, LIGHT, SOFT, button
 
 LEFT, ROW, RULER = 182, 96, 32
 CLIP_INSET, HEADER_BOTTOM = 1, 21
@@ -25,6 +25,8 @@ class Arrangement:
         self.region = None
         self.rows = ()
         self.clipboard = None
+        # The rows and range last copied or pasted. Pasting again continues behind them.
+        self.copied = None
         self.view_start = 0
         self.view_span = None
         self.play_end = None
@@ -33,77 +35,42 @@ class Arrangement:
         self.row_tops = (RULER,)
         self.snap_enabled = tk.BooleanVar(master=self.root, value=True)
 
-    def editor_bar(self, bar):
-        menu_button = button(bar, "Bearbeiten  ▾", None, FIELD, INK)
-        menu_button.pack(side="left",padx=(4,0))
-        menu = self.edit_menu = Dropdown(menu_button, self.menu_state)
-        self.commands = (
-            ("Alles auswählen", "Strg+A", "a", self.select_all),
-            ("Kopieren", "Strg+C", "c", lambda: self.range_edit("copy")),
-            ("Ausschneiden", "Strg+X", "x", lambda: self.range_edit("cut")),
-            ("Einfügen", "Strg+V", "v", lambda: self.range_edit("paste")),
-            ("Löschen und Lücke schließen", "Entf", None, lambda: self.range_edit("delete")),
-            ("Löschen und Lücke lassen", "Strg+Alt+K", "Alt-k", lambda: self.range_edit("gap")),
-            ("An Auswahlgrenzen teilen", "Strg+I", "i", lambda: self.range_edit("split")),
-            ("Auf Auswahl zuschneiden", "Strg+T", "t", lambda: self.range_edit("trim")),
-            ("Auf neue Spur duplizieren", "Strg+D", "d", lambda: self.range_edit("duplicate")),
-        )
-        for title, hotkey, _, action in self.commands:
-            menu.add_command(label=title, accelerator=hotkey, command=action)
-        menu.add_separator()
-        menu.add_command(label="Rückgängig", accelerator="Strg+Z", command=self.undo)
-        menu.add_command(label="Wiederherstellen", accelerator="Strg+Y", command=self.redo)
-        menu.add_separator()
-        self.track_commands(menu)
-        menu.add_checkbutton(label="An Clipgrenzen einrasten",variable=self.snap_enabled,command=self.clear_snap)
-        menu.add_separator()
-        menu.add_command(label="Ganzes Projekt anzeigen",accelerator="Strg+F",command=self.fit_project)
+    def edit_commands(self, menu):
+        groups = (
+            (("Ausschneiden", "Strg+X", "x", lambda: self.range_edit("cut")),
+             ("Kopieren", "Strg+C", "c", lambda: self.range_edit("copy")),
+             ("Einfügen", "Strg+V", "v", lambda: self.range_edit("paste")),
+             ("Auf neue Spur duplizieren", "Strg+D", "d", lambda: self.range_edit("duplicate")),
+             ("Alles auswählen", "Strg+A", "a", self.select_all)),
+            (("An Auswahlgrenzen teilen", "Strg+I", "i", lambda: self.range_edit("split")),
+             ("Auf Auswahl zuschneiden", "Strg+T", "t", lambda: self.range_edit("trim")),
+             ("Löschen und Lücke schließen", "Entf", None, lambda: self.range_edit("delete")),
+             ("Löschen und Lücke lassen", "Strg+Alt+K", "Alt-k", lambda: self.range_edit("gap"))))
+        self.commands = tuple(command for group in groups for command in group)
+        for group in groups:
+            for title, hotkey, _, action in group:
+                menu.add_command(label=title, accelerator=hotkey, command=action)
+            menu.add_separator()
         menu.add_command(label="Auswahl vergrößern",accelerator="Strg+E",command=self.fit_selection)
-        zoom = tk.Frame(bar, bg=bar["bg"])
-        self.zoom_items={}
-        zoom.pack(side="right")
-        for title, action in (("−", lambda: self.zoom(2)), ("+", lambda: self.zoom(.5)),
-                              ("Gesamt", self.fit_project), ("Auswahl", self.fit_selection)):
-            w = button(zoom, title, action, FIELD, INK)
-            w.configure(padding=(7,3))
-            self.zoom_items[title]=w
-        self.edit_anchor=menu_button
-        self.edit_bar=bar
-        bar.bind("<Configure>",lambda _:self.show_edit_tools())
-        self.show_edit_tools()
+        menu.add_checkbutton(label="An Clipgrenzen einrasten",variable=self.snap_enabled,command=self.clear_snap)
 
-    def show_edit_tools(self):
-        # Keep the transport still when the time selection changes.
-        width=self.edit_bar.winfo_width()
-        for title,w in self.zoom_items.items():
-            visible = title in ("+","−") or (width>=1080 and (title=="Gesamt" or self.region))
-            if visible and not w.winfo_manager():
-                w.pack(side="left",padx=2)
-            elif not visible and w.winfo_manager():
-                w.pack_forget()
-        for key,w in self.edit_tools.items():
-            visible=width>=1210 and (self.region or (key=="paste" and self.clipboard))
-            if visible and not w.winfo_manager():
-                w.pack(side="left",before=self.edit_anchor,padx=1)
-            elif not visible and w.winfo_manager():
-                w.pack_forget()
+    def zoom_bar(self, parent):
+        self.zoom_items = {}
+        for title, action in (("−", lambda: self.zoom(2)), ("+", lambda: self.zoom(.5)),
+                              ("Gesamt", self.fit_project)):
+            w = self.zoom_items[title] = button(parent, title, action, FIELD, INK)
+            w.configure(padding=(8,2))
+            w.pack(side="left",padx=2)
 
     def menu_state(self):
-        for i, (_, _, key, _) in enumerate(self.commands):
+        for title, _, key, _ in self.commands:
             enabled = bool(self.region)
             if key == "v":
                 enabled = self.clipboard is not None
             elif key in ("i","a"):
                 enabled = bool(self.tracks)
-            self.edit_menu.entryconfigure(i,state="normal" if enabled else "disabled")
-        for index,stack in ((len(self.commands)+1,self.undo_stack),(len(self.commands)+2,self.redo_stack)):
-            self.edit_menu.entryconfigure(index,state="normal" if stack else "disabled")
-
-    def track_commands(self, menu):
-        menu.add_command(label="Mono-Spur hinzufügen",command=lambda:self.add_empty_track(1))
-        menu.add_command(label="Stereo-Spur hinzufügen",command=lambda:self.add_empty_track(2))
-        menu.add_separator()
-        self.instrument_commands(menu)
+            self.edit_menu.entryconfigure(title,state="normal" if enabled else "disabled")
+        self.edit_menu.entryconfigure("Auswahl vergrößern",state="normal" if self.region else "disabled")
 
     def context_menu(self, event):
         if not self.editable():
@@ -112,8 +79,14 @@ class Arrangement:
         i = self.row_at(event.y_root-self.board.winfo_rooty())
         self.board.focus_set()
         menu = self.edit_menu
-        if not 0 <= i < len(self.tracks) or x < LEFT:
+        if not 0 <= i < len(self.tracks):
             menu = self.track_menu
+        elif x < LEFT:
+            menu = self.lane_menu
+            self.stop(reveal=False)
+            self.selected, self.rows, self.region = i,(i,),None
+            self.inspector()
+            self.draw()
         elif not (i in self.selected_rows() and self.region and self.region[0] <= self.frame_at(x) < self.region[1]):
             self.stop(reveal=False)
             self.selected, self.rows = i,(i,)
@@ -138,10 +111,10 @@ class Arrangement:
             return
         rows = self.selected_rows()
         if action == "paste" and not self.clipboard:
-            self.info("Kopiere zuerst einen Zeitbereich mit Strg+C oder Strg+X.")
+            self.info("Markiere zuerst einen Bereich und kopiere ihn mit Strg+C.")
             return
         if action not in ("paste", "split") and (not self.region or not rows):
-            self.info("Ziehe in der Wellenform, um einen Zeitbereich auszuwählen.")
+            self.info("Klicke auf einen Clipnamen oder ziehe in der Spur, um etwas zu markieren.")
             return
         self.stop()
         lo, hi = self.region or (self.cursor, self.cursor)
@@ -149,18 +122,22 @@ class Arrangement:
         region = self.region
         if action in ("copy", "cut"):
             self.clipboard = schnitt.copy_range(tracks, rows, lo, hi)
-            self.edit_tools["paste"].config(state="normal")
-            self.show_edit_tools()
+            notes = next((t.notes for t in self.clipboard.lanes if t.notes), ())
+            self.note_copy = tuple(n.shift(-notes[0].start) for n in notes)
+            self.copied = (rows, region) if action == "copy" else None
             if action == "copy":
-                self.info(f"{timestamp(hi-lo)} aus {len(rows)} Spur(en) kopiert.")
+                self.info("Kopiert · Klicke an die Zielstelle und drücke Strg+V.")
                 return
         if action == "paste":
+            if self.copied == (rows, region):
+                lo = hi
             try:
                 tracks, rows = schnitt.paste(tracks, rows, lo, hi, self.clipboard)
             except ValueError as exc:
                 self.info(str(exc))
                 return
             region = (lo, lo+self.clipboard.length)
+            self.copied = (rows, region)
         elif action == "duplicate":
             first = len(tracks)
             for i in rows:
@@ -186,7 +163,10 @@ class Arrangement:
         self.change(tracks, rows[0], location=(rows, region, lo))
         messages = dict(cut="Ausgeschnitten", paste="Eingefügt", delete="Gelöscht", gap="Bereich entfernt",
                         trim="Zugeschnitten", split="Clip geteilt", duplicate="Auswahl dupliziert")
-        self.info(messages[action] + " · Strg+Z macht den Schnitt rückgängig.")
+        hint = "Klicke an die Zielstelle und drücke Strg+V." if action == "cut" else "Strg+Z macht den Schritt rückgängig."
+        self.info(messages[action] + " · " + hint)
+        if action in ("paste", "duplicate"):
+            self.reveal_row(rows[0])
 
     def duration(self):
         return self.project_end
@@ -311,17 +291,13 @@ class Arrangement:
     def range_overlay(self):
         c = self.board
         c.delete("selection")
-        self.show_edit_tools()
-        for action,w in self.edit_tools.items():
-            enabled = self.clipboard is not None if action=="paste" else bool(self.tracks if action=="split" else self.region)
-            w.config(state="normal" if enabled else "disabled")
         rows = self.selected_rows()
         if not self.region:
             self.range_label.config(text="")
             return
         lo,hi = self.region
         value = (f"{lo} – {hi} smp" if hi-lo<RATE*.001 else timestamp(lo)+" – "+timestamp(hi))
-        self.range_label.config(text="Auswahl   "+value+"    /    "+timestamp(hi-lo))
+        self.range_label.config(text=value+"   ·   "+timestamp(hi-lo))
         x1,x2 = max(LEFT,self.x_at(lo)), min(c.winfo_width(),self.x_at(hi))
         if x2 <= x1:
             return
@@ -348,6 +324,8 @@ class Arrangement:
         c.create_text(LEFT+12,y+11,text=caption+"  ›",anchor="w",fill=color,
                       font=("Segoe UI",9,"bold"),tags="clip_detail")
         if not notes:
+            c.create_text(LEFT+15,(y+HEADER_BOTTOM+bottom)/2,anchor="w",fill=SOFT,font=("Segoe UI",10),
+                          text="Doppelklick öffnet die Piano-Roll")
             return
         low, high = min(n.pitch for n in notes), max(n.pitch for n in notes)
         centre = (y+HEADER_BOTTOM+bottom)/2
@@ -416,6 +394,15 @@ class Arrangement:
                 c.create_polygon(points.ravel().tolist(),fill=color,outline="",tags="clip_detail")
             c.create_line(a,mid,b,mid,fill=color,tags="clip_detail")
 
+    def reveal_row(self, row):
+        c = self.board
+        height = max(c.winfo_height(),self.row_tops[-1]+4)
+        top, bottom = self.row_tops[row], self.row_tops[row+1]+4
+        if bottom > c.canvasy(c.winfo_height()):
+            c.yview_moveto((bottom-c.winfo_height())/height)
+        elif top < c.canvasy(0):
+            c.yview_moveto(top/height)
+
     def row_at(self, y):
         return bisect_right(self.row_tops,self.board.canvasy(y))-1
 
@@ -461,14 +448,20 @@ class Arrangement:
                 self.seek(self.selection_frame(event.x))
             return
         if i >= len(self.tracks):
+            # Below the last track: set the playhead and leave every track unselected,
+            # so recording and pasting create a new one here.
+            self.selected, self.rows = -1,()
+            self.seek(self.selection_frame(event.x) if event.x >= LEFT else self.cursor)
+            self.inspector()
+            self.draw()
             return
         old_rows = self.selected_rows()
         old = self.selected
         self.selected = i
         t = self.tracks[i]
         dy = self.board.canvasy(event.y)-self.row_tops[i]
-        if t.instrument and event.x >= LEFT and not event.state & 1:
-            self.open_roll(i, frame if dy >= HEADER_BOTTOM else None)
+        if t.instrument and event.x >= LEFT and dy < HEADER_BOTTOM and not event.state & 1:
+            self.open_roll(i)
             return
         if event.x < LEFT:
             if event.state & 1 and old >= 0:
@@ -619,12 +612,13 @@ class Arrangement:
     def pointer(self, event):
         i = self.row_at(event.y)
         cursor = ""
-        if 0 <= i < len(self.tracks) and event.x >= LEFT and self.tracks[i].instrument:
-            cursor = "hand2"
-        elif 0 <= i < len(self.tracks) and event.x >= LEFT:
-            dy = self.board.canvasy(event.y)-self.row_tops[i]
-            _,clip = self.clip_at(i,self.frame_at(event.x))
-            cursor = "fleur" if clip and CLIP_INSET <= dy < HEADER_BOTTOM else "xterm"
+        if 0 <= i < len(self.tracks) and event.x >= LEFT:
+            title = CLIP_INSET <= self.board.canvasy(event.y)-self.row_tops[i] < HEADER_BOTTOM
+            if self.tracks[i].instrument:
+                cursor = "hand2" if title else "xterm"
+            else:
+                _,clip = self.clip_at(i,self.frame_at(event.x))
+                cursor = "fleur" if clip and title else "xterm"
         if (cursor=="xterm" or i<0 and event.x>=LEFT) and not self.transport.mode:
             self.snap_guide(event.x)
         else:
