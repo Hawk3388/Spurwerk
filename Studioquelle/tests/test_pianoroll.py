@@ -15,7 +15,9 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from arrangement import LEFT
 from autoexport import export_mix
 from autoexport import timeline
-from instrumente import BASSES, Note, SOUNDS, retime, tone
+import instrumente
+from instrumente import BASSES, Note, SOUNDS, retime
+from klangabgleich import loudness
 import sampler
 from mischpult import Asset, Clip, Mixer, RATE, Track, load_project, save_project
 from pianoroll import KEY, ROW
@@ -24,7 +26,63 @@ import schnitt
 import vorhoeren
 
 
+def tone(*args):
+    """Mono sum of one note, as heard on a phone."""
+    return instrumente.tone(*args).mean(axis=1)
+
+
+def treble(samples):
+    spectrum = abs(np.fft.rfft(samples*np.hanning(len(samples))))**2
+    return spectrum[round(1500*len(samples)/RATE):].sum()/spectrum.sum()
+
+
 class InstrumentTests(unittest.TestCase):
+    def test_sounds_are_in_tune_and_balanced_across_the_keyboard(self):
+        for sound in SOUNDS:
+            levels = []
+            for pitch in range(28,53,3) if sound in BASSES else range(48,91,3):
+                with self.subTest(sound=sound,pitch=pitch):
+                    note = tone(sound,pitch,RATE)
+                    levels.append(loudness(note.astype(float)))
+                    hz = 440*2**((pitch-69)/12)
+                    size = 2**19
+                    spectrum = abs(np.fft.rfft(note*np.hanning(RATE),size))
+                    # The second partial carries the pitch of low recorded strings.
+                    cents = []
+                    for k in (1,2):
+                        low, high = (round(k*hz*f*size/RATE) for f in (.975,1.025))
+                        peak = low+np.argmax(spectrum[low:high])
+                        cents.append(abs(1200*np.log2(peak*RATE/size/(k*hz))))
+                    self.assertLess(min(cents),6)
+            self.assertLess(max(levels)-min(levels),4.5,sound)
+
+    def test_recorded_notes_speak_immediately(self):
+        for sound in sampler.MODELS:
+            for pitch in range(28,53) if sound in BASSES else range(40,90):
+                attack = abs(tone(sound,pitch,RATE//5))
+                self.assertLess(np.argmax(attack > .15*attack.max()),.008*RATE,(sound,pitch))
+
+    def test_pluck_opens_bright_and_pad_swells_in_stereo(self):
+        for pitch in (48,60,72):
+            note = tone("Pluck",pitch,RATE)
+            self.assertGreater(treble(note[:4096]),8*treble(note[RATE//2:RATE//2+4096]))
+            self.assertGreater(np.std(note[:4096]),3*np.std(note[-9000:-2000]))
+            pad = tone("Fläche",pitch,2*RATE)
+            self.assertLess(np.std(pad[:1000]),.2*np.std(pad[RATE:]))
+        for sound in ("Pluck","Fläche"):
+            left, right = instrumente.tone(sound,60,RATE).T
+            self.assertLess(np.corrcoef(left,right)[0,1],.9)
+            # Nothing may vanish when a club system or phone sums both channels.
+            self.assertGreater(np.std(left+right),1.6*np.std(left))
+            self.assertGreater(treble(tone(sound,60,RATE,96,90)),4*treble(tone(sound,60,RATE,96,20)))
+
+    def test_synthesizers_do_not_alias(self):
+        for sound in ("Pluck","Fläche","Bass"):
+            note = instrumente.tone(sound,93,RATE,127,100)[:,0]
+            spectrum = abs(np.fft.rfft(note*np.blackman(RATE)))
+            # Reflections of missing overtones would land below the fundamental.
+            self.assertLess(spectrum[200:1500].max(),.003*spectrum.max(),sound)
+
     def test_bass_sources_do_not_change_in_the_upper_register(self):
         raw = sampler.sample
         with patch("sampler.sample",wraps=raw) as played:

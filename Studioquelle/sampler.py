@@ -14,11 +14,11 @@ from pegel import RATE
 
 MEDIA = Path(__file__).with_name("medien")
 MODELS = {"E-Piano": "CP80", "Wurli": "EP200", "Gitarre": "Nylon",
-          "E-Bass": "Finger", "Pick-Bass": "Pick", "Pluck": "Nylon"}
+          "E-Bass": "Finger", "Pick-Bass": "Pick"}
 
 
 @lru_cache(maxsize=1)
-def regions():
+def banks():
     models = {}
     for path in ("E-Pianos.zip","Saiten.zip"):
         with ZipFile(MEDIA/path) as bank:
@@ -27,13 +27,36 @@ def regions():
     return models
 
 
-@lru_cache(maxsize=24)
-def recording(path, filename):
+@lru_cache(maxsize=1)
+def calibration():
+    """Measured start, tuning and level of each recording. See klangabgleich.py."""
+    return json.loads((MEDIA/"Abgleich.json").read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
+def regions():
+    usable = calibration()
+    return {model: (path, [r for r in rows if r[5] in usable])
+            for model, (path, rows) in banks().items()}
+
+
+def read(path, filename):
     with ZipFile(MEDIA/path) as bank:
         data, rate = sf.read(BytesIO(bank.read(filename)), dtype="float32")
     if rate != RATE or data.ndim != 1:
         raise ValueError("Unbekanntes Format in der Klangbank.")
     return data
+
+
+def clean(data, root):
+    """Remove key thumps and rumble below the recorded note."""
+    cut = signal.butter(2,220*2**((root-69)/12),"highpass",fs=RATE,output="sos")
+    return signal.sosfilt(cut,data).astype(np.float32)
+
+
+@lru_cache(maxsize=24)
+def recording(path, filename, root):
+    return clean(read(path,filename)[calibration()[filename][0]:],root)
 
 
 def sustain(data, frames, hz):
@@ -62,12 +85,13 @@ def sample(model, pitch, velocity, frames):
     # The table follows the original SFZ velocity bands and key ranges.
     path, rows = regions()[model]
     row = next(r for r in rows if velocity <= r[0] and pitch <= r[1])
-    _, _, root, cents, db, filename = row
-    raw = recording(path, filename)
+    root, filename = row[2], row[5]
+    _, cents, db = calibration()[filename]
+    raw = recording(path, filename, root)
     ratio = 2**((root-pitch-cents/100)/12)
     if ratio != 1:
         # Filter before decimation. Include the FIR margin beyond the release.
-        frac = Fraction(ratio).limit_denominator(512)
+        frac = Fraction(ratio).limit_denominator(1200)
         stop = int(frames/ratio)+48
         raw = signal.resample_poly(raw[:stop],frac.numerator,frac.denominator)
     data = sustain(raw,frames,440*2**((pitch-69)/12))

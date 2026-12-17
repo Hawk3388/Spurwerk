@@ -6,6 +6,7 @@ import numpy as np
 from scipy import signal
 
 import sampler
+import synth
 from pegel import RATE
 
 
@@ -68,124 +69,72 @@ def chords(notes):
 
 
 def tone(sound, pitch, frames, velocity=96, brightness=55, release=0):
-    """Render a single dry voice. The requested buffer includes its release."""
+    """Render a single dry voice as (frames, channels), including its release."""
     if frames-release > RATE*120:
         raise ValueError("Ein einzelner Ton darf höchstens zwei Minuten dauern.")
-    render = _short_tone if frames <= RATE*5 else _oscillator
+    render = _short_tone if frames <= RATE*5 else _voice
     return render(sound, pitch, frames, velocity, brightness, release)
 
 
-def _harmonics(phase, count):
-    """Multiple-angle recurrence using one sine/cosine pair per oscillator."""
-    earlier = 0.
-    current = np.sin(phase).astype(np.float32)
-    twice_cos = (2*np.cos(phase)).astype(np.float32)
-    for _ in range(count):
-        earlier,current = current,twice_cos*current-earlier
-        yield current
+# Treble lift in dB. The recordings were made without any studio processing.
+PRESENCE = {"E-Piano":4.5, "Wurli":2.5, "Gitarre":2, "E-Bass":7, "Pick-Bass":3}
 
 
-def _strings(sound, pitch, frames, force):
-    hz = 440 * 2**((pitch-69)/12)
-    t = np.arange(frames,dtype=np.float64) / RATE
-    phase = (2*np.pi*hz)*t
-    if sound == "Pluck":
-        # A pair of slightly detuned strings. Higher partials die away first.
-        body = np.zeros(frames)
-        for k in range(1, min(17,int(19000/hz)+1)):
-            a = np.sin(.23*np.pi*k)/k**(1.35-.35*force)
-            partial = phase*k*(1+.000052*k*k)
-            pair = np.sin(partial) + .47*np.sin(partial*1.0019)
-            body += a*pair*np.exp(-(3.2+.22*k*k)*t)
-        nylon = sampler.sample("Nylon",pitch,96,frames)
-        return .095*body + nylon*.76*np.exp(-2.8*t), .001
-    if sound == "Fläche":
-        # Slowly opening filter and two independently moving oscillators.
-        opened = .55+.38*(1-np.exp(-2*t))+.07*np.sin(2.4*t)
-        a = phase*.998+.14*np.sin(3.13*t)
-        b = phase*1.002+.16*np.sin(3.97*t)
-        body = .56*np.sin(phase)+.25*np.sin(a)+.25*np.sin(b)
-        count = min(17,int(19000/hz)-1)
-        slope = (opened**.4).astype(np.float32)
-        envelope = slope
-        for k,(left,right) in enumerate(zip(_harmonics(a,count),_harmonics(b,count)),2):
-            envelope = envelope*slope
-            body += (.6*left+.4*right) * (.88*force/k) * envelope
-        return .20*body, .08
-    raise ValueError("Unbekannter Instrumentenklang.")
+def _recorded(sound, pitch, frames, velocity, brightness):
+    body = sampler.sample(sampler.MODELS[sound],pitch,velocity,frames)
+    if sound in BASSES:
+        body = .58*np.tanh(2.15*body)
+    db = PRESENCE[sound] + (brightness-55)*.18 + (velocity-96)*.05
+    gain = 10**(db/20)
+    pole = np.exp(-2*np.pi*(520 if sound in BASSES else 1350)/RATE)
+    low = signal.lfilter([1-pole],[1,-pole],body)
+    body = (low + (body-low)*gain) * gain**(-.18)
+    return body[:,None], .0015
 
 
-def _bass(sound, pitch, frames, force, brightness):
-    """Phase-locked low end with a short, velocity-dependent filter envelope."""
-    t = np.arange(frames,dtype=np.float64)/RATE
-    hz = 440 * 2**((pitch-69)/12)
-    phase = (2*np.pi*hz)*t
-    drive = (.12+.88*brightness/100)*force**.7
-    if sound=="808":
-        # Integrate an exponentially falling pitch, settling on the played key.
-        phase += 2*np.pi*min(78,hz*1.6)*.012*(-np.expm1(-t/.012))
-        weight = np.exp(-1.28*t)*(.77+.23*np.exp(-25*t))
-        cutoff = drive*(.62+.38*np.exp(-12*t))
-        attack = .0025
-    else:
-        weight = .84+.16*np.exp(-6*t)
-        cutoff = drive*(.54+.46*np.exp(-13*t))
-        attack = .009
-    # Keep the fundamental clear. Low harmonics carry the line on small speakers.
-    body = np.sin(phase)
-    body += cutoff*(.48*np.sin(2*phase)+.36*np.sin(3*phase))
-    body += cutoff**2*(.12*np.sin(4*phase)+.07*np.sin(5*phase))
-    return .285*body*weight,attack
-
-
-def _oscillator(sound, pitch, frames, velocity, brightness, release):
-    force = velocity/100
-    electronic = sound in ("Bass","808")
-    if electronic:
-        body, attack = _bass(sound,pitch,frames,force,brightness)
-    elif sound in ("Pluck","Fläche"):
-        body, attack = _strings(sound, pitch, frames, force)
+def _voice(sound, pitch, frames, velocity, brightness, release):
+    if sound in synth.SOUNDS:
+        body, attack = synth.voice(sound,pitch,frames,velocity,brightness)
     elif sound in sampler.MODELS:
-        model = sampler.MODELS[sound]
-        body = sampler.sample(model,pitch,velocity,frames)
-        if sound in BASSES:
-            body = .58*np.tanh(2.15*body)
-        attack = .0008
+        body, attack = _recorded(sound,pitch,frames,velocity,brightness)
     else:
         raise ValueError("Unbekannter Instrumentenklang.")
-    if not electronic:
-        db = (brightness-50)*.18 + (force-.96)*5
-        gain = 10**(db/20)
-        pole = np.exp(-2*np.pi*(380 if sound in BASSES else 1350)/RATE)
-        low = signal.lfilter([1-pole],[1,-pole],body)
-        body = (low + (body-low)*gain) * gain**(-.18)
-    body *= force**.86
+    body *= velocity/96
     onset = min(frames,round(attack*RATE))
-    body[:onset] *= .5-.5*np.cos(np.linspace(0,np.pi,onset))
+    body[:onset] *= (.5-.5*np.cos(np.linspace(0,np.pi,onset)))[:,None]
     tail = release or min(max(1,frames//2),round(.018*RATE))
     decay = np.linspace(0,1,tail)
-    body[-tail:] *= (1-decay)**2 * np.exp(-2.2*decay)
+    body[-tail:] *= ((1-decay)**2 * np.exp(-2.2*decay))[:,None]
     result = body.astype(np.float32)
     result.flags.writeable = False
     return result
 
 
-_short_tone = lru_cache(maxsize=64)(_oscillator)
+_short_tone = lru_cache(maxsize=64)(_voice)
 
 
-@lru_cache(maxsize=1)
-def room_impulse():
-    """Short, decorrelated reflections. No dry signal or bass in the return."""
+@lru_cache(maxsize=2)
+def room_impulse(large):
+    """Stereo reflections without dry signal or low end. Treble dies away first."""
     rng = np.random.default_rng(647)
-    band = signal.butter(2,(210,7200),fs=RATE,btype="bandpass",output="sos")
-    t = np.arange(round(.34*RATE))/RATE
+    seconds, early = (1.5,.55) if large else (.34,.8)
+    t = np.arange(round(seconds*RATE))/RATE
     ir = np.zeros((len(t),2),np.float32)
     for channel in range(2):
-        reflections = rng.standard_normal(len(t))*np.exp(-17*t)*np.minimum(1,t/.024)
-        for ms in (3,9,16,24):
-            reflections[round((ms+channel*2)*RATE/1000)] += 8
-        reflections = signal.sosfilt(band,reflections)
-        ir[:,channel] = reflections / np.linalg.norm(reflections)
+        tail = np.zeros(len(t))
+        for low, high, speed in ((240,900,1.),(900,3200,1.25),(3200,8500,2.2)):
+            band = signal.butter(2,(low,high),fs=RATE,btype="bandpass",output="sos")
+            part = signal.sosfilt(band,rng.standard_normal(len(t)))
+            tail += part/np.std(part) * np.exp(-6.9*speed*t/seconds)
+        tail *= np.minimum(1,t/.02)*np.minimum(1,(seconds-t)/.05)
+        tail /= np.linalg.norm(tail)
+        taps = np.zeros(len(t))
+        for ms in (5,11,17,26,37):
+            taps[round((ms+rng.uniform(-2,2))*RATE/1000)] = rng.choice((-1,1))*.9**ms
+        band = signal.butter(1,(300,6000),fs=RATE,btype="bandpass",output="sos")
+        taps = signal.sosfilt(band,taps)
+        mixed = tail+early*taps/np.linalg.norm(taps)
+        ir[:,channel] = mixed/np.linalg.norm(mixed)
     return ir
 
 
@@ -196,16 +145,17 @@ def synthesize(sound, score, timbre=DEFAULT_TIMBRE):
         raise ValueError("Bitte die zusammenhängende Notenfolge in kürzere Abschnitte teilen.")
     scale = {"Bass":.25, "808":.85, "E-Bass":.32, "Pick-Bass":.30, "Pluck":.85, "Fläche":2.1}.get(sound,1)
     release = round(RATE*scale*(.045+1.35*(sustain/100)**2))
-    mono = np.zeros(length+release, np.float32)
-    for n in score:
-        samples = tone(sound,n.pitch,n.end-n.start+release,n.velocity,brightness,release)
-        mono[n.start:n.end+release] += samples
+    voices = [tone(sound,n.pitch,n.end-n.start+release,n.velocity,brightness,release) for n in score]
+    dry = np.zeros((length+release,voices[0].shape[1]), np.float32)
+    for n, samples in zip(score,voices):
+        dry[n.start:n.end+release] += samples
     if not room:
-        return mono[:,None]
-    impulse = room_impulse()
-    delay = round(.011*RATE)
-    stereo = np.zeros((len(mono)+delay+len(impulse)-1,2),np.float32)
-    stereo[:len(mono)] = mono[:,None]
+        return dry
+    impulse = room_impulse(sound not in BASSES)
+    delay = round(.014*RATE)
+    stereo = np.zeros((len(dry)+delay+len(impulse)-1,2),np.float32)
+    stereo[:len(dry)] = dry
+    mono = dry.mean(axis=1)
     for ch in range(2):
-        stereo[delay:,ch] += signal.oaconvolve(mono,impulse[:,ch]) * (.45*room/100)
+        stereo[delay:,ch] += signal.oaconvolve(mono,impulse[:,ch]) * (.55*room/100)
     return stereo

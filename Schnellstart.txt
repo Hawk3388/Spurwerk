@@ -22,7 +22,7 @@ Eigene Basslinie oder Melodie
 Den Klang gestalten
 „Bass“ spielt einen tiefen Synthbass mit weichem Einsatz, auch bei älteren Bass-Spuren. „808“ beginnt druckvoll und klingt langsam ab. Für einen gezupften E-Bass wähle „E-Bass“, für ein Plektrum „Pick-Bass“. Alle vier Klänge behalten über die ganze Tastatur ihren eigenen Klangtyp. Probiere für eine tiefe Basslinie den Bereich C1 bis C2. Projekte mit „808“ oder „E-Bass“ brauchen mindestens Spurwerk 0.5.1.
 
-E-Piano und Wurli verwenden Aufnahmen mit vier Anschlagstärken. Gitarre klingt wie eine klassische Nylonsaitengitarre. Pluck kombiniert Saitenaufnahmen mit einem kurzen synthetischen Ton. Fläche eignet sich für lange Akkorde.
+E-Piano und Wurli verwenden Aufnahmen mit vier Anschlagstärken. Gitarre klingt wie eine klassische Nylonsaitengitarre. Pluck ist ein kurzer, breiter Synthesizerton mit hellem Anschlag. Fläche schwillt an und eignet sich für lange Akkorde.
 
 Öffne „Formen“. Brillanz verändert die Höhen, Ausklang bestimmt die Dauer nach dem Loslassen der Taste und Raum fügt Stereoreflexionen hinzu. „Standard“ setzt diese drei Regler für die ganze Spur zurück. Der Anschlag gilt für markierte und neu gesetzte Noten. Wähle eine einzelne Note für einen Akzent. Ziehe mit gedrückter Umschalttaste im leeren Raster einen Rahmen um eine ganze Melodie. Mit Umschalt und Pfeil nach oben oder unten verschiebst du sie um eine Oktave.
 
