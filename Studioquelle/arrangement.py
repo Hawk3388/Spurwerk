@@ -102,6 +102,8 @@ class Arrangement:
     def track_commands(self, menu):
         menu.add_command(label="Mono-Spur hinzufügen",command=lambda:self.add_empty_track(1))
         menu.add_command(label="Stereo-Spur hinzufügen",command=lambda:self.add_empty_track(2))
+        menu.add_separator()
+        self.instrument_commands(menu)
 
     def context_menu(self, event):
         if not self.editable():
@@ -336,6 +338,27 @@ class Arrangement:
         # Keep names and sample traces in front during both dragging and repainting.
         c.tag_raise("clip_detail")
 
+    def draw_notes(self, track, y, bottom, color):
+        c = self.board
+        width = c.winfo_width()
+        notes = track.notes
+        if track.mute:
+            color = "#858d96"
+        caption = "Noten einzeichnen" if not notes else "Noten bearbeiten"
+        c.create_text(LEFT+12,y+11,text=caption+"  ›",anchor="w",fill=color,
+                      font=("Segoe UI",9,"bold"),tags="clip_detail")
+        if not notes:
+            return
+        low, high = min(n.pitch for n in notes), max(n.pitch for n in notes)
+        centre = (y+HEADER_BOTTOM+bottom)/2
+        scale = (bottom-y-HEADER_BOTTOM-16)/max(12,high-low)
+        for n in notes:
+            a, b = max(LEFT,self.x_at(n.start)), min(width,self.x_at(n.end))
+            if b > a:
+                mid = centre+((low+high)/2-n.pitch)*scale
+                c.create_rectangle(a,mid-2,max(a+2,b-1),mid+2,fill=color,outline="",
+                                   tags=("clip_detail","note"))
+
     def draw_clip(self, clip, t, y, bottom, selected):
         c = self.board
         start = max(clip.offset, self.view_start)
@@ -444,6 +467,9 @@ class Arrangement:
         self.selected = i
         t = self.tracks[i]
         dy = self.board.canvasy(event.y)-self.row_tops[i]
+        if t.instrument and event.x >= LEFT and not event.state & 1:
+            self.open_roll(i, frame if dy >= HEADER_BOTTOM else None)
+            return
         if event.x < LEFT:
             if event.state & 1 and old >= 0:
                 self.rows = tuple(range(min(old,i),max(old,i)+1))
@@ -578,6 +604,9 @@ class Arrangement:
                 self.selected = i
                 self.rename()
             return
+        if self.tracks[i].instrument:
+            self.open_roll(i,self.frame_at(event.x))
+            return
         _,clip = self.clip_at(i,self.frame_at(event.x))
         if clip:
             self.stop(reveal=False)
@@ -590,7 +619,9 @@ class Arrangement:
     def pointer(self, event):
         i = self.row_at(event.y)
         cursor = ""
-        if 0 <= i < len(self.tracks) and event.x >= LEFT:
+        if 0 <= i < len(self.tracks) and event.x >= LEFT and self.tracks[i].instrument:
+            cursor = "hand2"
+        elif 0 <= i < len(self.tracks) and event.x >= LEFT:
             dy = self.board.canvasy(event.y)-self.row_tops[i]
             _,clip = self.clip_at(i,self.frame_at(event.x))
             cursor = "fleur" if clip and CLIP_INSET <= dy < HEADER_BOTTOM else "xterm"

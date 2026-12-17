@@ -1,0 +1,612 @@
+"""Piano-Roll mit gemeinsamem Transport und editierbaren Instrumentenspuren."""
+from dataclasses import replace
+import math
+import tkinter as tk
+from tkinter import ttk
+
+import numpy as np
+import sounddevice as sd
+
+from arrangement import timestamp
+from instrumente import HIGH, LOW, Note, SOUNDS, name, retime, tone
+from mischpult import RATE
+from oberflaeche import BG, PAPER, INK, SOFT, DARK, LIGHT, ACCENT, SUB, FIELD, button, label, rule
+from transport import audio_rate, output_audio
+
+KEY, RULER, ROW = 90, 38, 22
+BLACK = {1, 3, 6, 8, 10}
+GRIDS = {"1/4": 1, "1/8": 2, "1/16": 4, "1/32": 8, "Triolen": 3}
+
+
+class PianoRoll(tk.Frame):
+    def __init__(self, studio, index):
+        super().__init__(studio.root, bg=BG)
+        self.app, self.index = studio, index
+        self.selection = set()
+        self.drag = None
+        self.undo_count = self.redo_count = 0
+        self.beat_px = 76
+        self.division = 2
+        self.velocity = 96
+        self.top = None
+        self.start = max(0, int(studio.cursor/self.beat)//4*4)
+        self.preview_device = None
+        self.previewing = False
+        self.ghosts = ()
+        self.place(x=0,y=0,relwidth=1,relheight=1)
+        self.lift()
+        self.build()
+        self.sync()
+        self.canvas.focus_set()
+
+    @property
+    def track(self):
+        return self.app.tracks[self.index]
+
+    @property
+    def beat(self):
+        return RATE*60/self.track.bpm
+
+    def build(self):
+        icon = self.app.art.icon
+        bar = tk.Frame(self,bg=BG,padx=14,pady=10)
+        bar.pack(fill="x")
+        button(bar,"‹  Alle Spuren",self.leave,FIELD,INK).pack(side="left")
+        rule(bar,True).pack(side="left",fill="y",padx=14,pady=5)
+        tk.Label(bar,bg=BG,bd=0,image=icon("keys","accent")).pack(side="left")
+        self.title = label(bar,"",13,INK,True)
+        self.title.pack(side="left",padx=(8,12))
+        button(bar,"  Speichern",self.save,BG,LIGHT,icon("save","muted")).pack(side="right")
+        self.redo_btn = button(bar,"",lambda:self.history(True),BG,LIGHT,icon("redo"))
+        self.undo_btn = button(bar,"",lambda:self.history(False),BG,LIGHT,icon("undo"))
+        for w,name in ((self.redo_btn,"redo"),(self.undo_btn,"undo")):
+            w.configure(image=(icon(name),"disabled",icon(name,"disabled")))
+            w.pack(side="right",padx=2)
+        rule(bar,True).pack(side="right",fill="y",padx=12,pady=5)
+        self.timer = label(bar,"00:00.000",11,ACCENT,True)
+        self.timer.config(font=("Cascadia Mono",11),width=10)
+        self.timer.pack(side="right",padx=8)
+        self.loop = button(bar,"Loop",self.toggle_loop,FIELD,INK)
+        self.loop.pack(side="right",padx=(0,8))
+        self.play = button(bar,"",self.play_song,ACCENT,BG,icon("play","dark"))
+        self.play.pack(side="right",padx=6)
+        button(bar,"",lambda:self.seek(0),BG,LIGHT,icon("back")).pack(side="right")
+        controls = tk.Frame(self,bg=SUB,padx=16,pady=9)
+        controls.pack(fill="x")
+
+        def choice(caption, values, width, changed):
+            label(controls,caption,9,SOFT).pack(side="left",padx=(0,7))
+            w = ttk.Combobox(controls,values=values,state="readonly",width=width,font=("Segoe UI",10))
+            w.pack(side="left",padx=(0,20))
+            w.bind("<<ComboboxSelected>>",lambda _:changed(w.get()))
+            return w
+
+        self.sound = choice("Klang",SOUNDS,10,self.set_sound)
+        label(controls,"Tempo",9,SOFT).pack(side="left",padx=(0,7))
+        self.tempo = tk.Spinbox(controls,from_=30,to=300,width=4,justify="center",relief="flat",
+                                bg=FIELD,fg=INK,buttonbackground=FIELD,insertbackground=ACCENT,
+                                font=("Segoe UI",11),command=self.set_tempo)
+        self.tempo.pack(side="left",ipady=3)
+        self.tempo.bind("<Return>",lambda _:self.set_tempo())
+        self.tempo.bind("<FocusOut>",lambda _:self.set_tempo())
+        label(controls,"BPM   ·   4/4",9,SOFT).pack(side="left",padx=(6,20))
+        self.grid_box = choice("Raster",tuple(GRIDS),7,self.set_grid)
+        self.grid_box.set("1/8")
+        self.touch = choice("Anschlag",("Leise","Normal","Kräftig"),7,self.set_velocity)
+        self.touch.set("Normal")
+        for text, factor in (("+",1.3),("−",1/1.3)):
+            button(controls,text,lambda f=factor:self.zoom(f),FIELD,INK).pack(side="right",padx=2)
+        self.count = label(controls,"",9,SOFT)
+        self.count.pack(side="right",padx=10)
+        foot = tk.Frame(self,bg=BG,padx=15,pady=8)
+        foot.pack(side="bottom",fill="x")
+        self.hint = label(foot,"",9,SOFT)
+        self.hint.pack(side="left",fill="x",expand=True)
+        self.readout = label(foot,"",9,ACCENT,True)
+        self.readout.pack(side="right")
+        self.hbar = ttk.Scrollbar(self,orient="horizontal",command=self.pan)
+        self.hbar.pack(side="bottom",fill="x",padx=(KEY,0))
+        self.vbar = ttk.Scrollbar(self,command=self.vertical)
+        self.vbar.pack(side="right",fill="y")
+        c = self.canvas = tk.Canvas(self,highlightthickness=0,bg=DARK,takefocus=True)
+        c.pack(fill="both",expand=True)
+        for event,fn in (("<Configure>",self.resize),("<Button-1>",self.press),
+                         ("<B1-Motion>",self.move),("<ButtonRelease-1>",self.release),
+                         ("<Motion>",self.hover),("<Button-3>",self.remove_at),
+                         ("<MouseWheel>",self.wheel)):
+            c.bind(event,fn)
+        for key,dx,dy in (("Left",-1,0),("Right",1,0),("Up",0,1),("Down",0,-1)):
+            c.bind("<"+key+">",lambda e,x=dx,y=dy:self.nudge(x,y*(12 if e.state & 1 else 1)))
+
+    def sync(self):
+        t = self.track
+        self.notes = t.notes
+        self.ghosts = tuple(n for i,lane in enumerate(self.app.tracks)
+                            if lane.instrument and i != self.index and not lane.mute for n in lane.notes)
+        self.title.config(text=t.name if len(t.name)<21 else t.name[:18]+"…")
+        self.sound.set(t.instrument)
+        self.tempo.delete(0,"end")
+        self.tempo.insert(0,str(t.bpm))
+        self.undo_btn.config(state="normal" if self.undo_count else "disabled")
+        self.redo_btn.config(state="normal" if self.redo_count else "disabled")
+        self.count.config(text=f"{len(self.notes)} Noten" if len(self.notes)!=1 else "1 Note")
+        self.hint.config(text="Klick setzt Note   ·   Ziehen verschiebt   ·   Rechter Rand ändert Länge   ·   Rechtsklick löscht")
+        if not self.notes:
+            self.hint.config(text="Links Töne vorhören   ·   Im Raster Noten zeichnen   ·   Leertaste spielt den Song ab")
+        self.selection.intersection_update(self.notes)
+        self.draw()
+
+    def leave(self):
+        if not self.app.editable():
+            return
+        self.set_tempo()
+        self.app.stop()
+        self.silence()
+        self.app.roll = None
+        self.destroy()
+        self.app.region = None
+        self.app.refresh()
+        self.app.board.focus_set()
+        self.app.info("Noten übernommen · Klicke in die Notenspur, um sie wieder zu öffnen.")
+
+    def save(self, as_new=False):
+        self.set_tempo()
+        self.canvas.focus_set()
+        self.app.save(as_new)
+
+    def silence(self):
+        if self.previewing:
+            sd.stop()
+            self.previewing = False
+
+    def hear(self, pitch):
+        if self.app.transport.mode or self.app.pending:
+            return
+        try:
+            if self.preview_device is None:
+                self.preview_device = audio_rate(None,self.app.output_id,1,True)
+            rate, channels = self.preview_device
+            data = tone(self.track.instrument,pitch,round(.36*RATE))
+            data = np.column_stack((data,data)) * (self.velocity/100 * 10**(self.track.gain/20))
+            sd.play(output_audio(np.clip(data,-.95,.95),rate,channels),rate,device=self.app.output_id)
+            self.previewing = True
+        except (sd.PortAudioError, ValueError, OSError) as exc:
+            self.hint.config(text=f"Vorhören nicht verfügbar · {str(exc)[:65]}")
+
+    def commit(self, tracks, location=None):
+        if not self.app.editable():
+            return
+        self.undo_count = min(20,self.undo_count+1)
+        self.redo_count = 0
+        self.app.change(tracks, location=location)
+        self.canvas.focus_set()
+
+    def edit(self, notes, sound=None):
+        notes = tuple(sorted(set(notes)))
+        if notes == self.notes and not sound:
+            self.draw()
+            return
+        tracks = list(self.app.tracks)
+        try:
+            tracks[self.index] = self.track.with_notes(notes,sound)
+        except ValueError as exc:
+            self.sync()
+            self.hint.config(text=str(exc))
+            return
+        self.commit(tracks)
+
+    def history(self, redo):
+        if not self.app.editable() or not (self.redo_count if redo else self.undo_count):
+            return
+        self.drag = None
+        self.selection.clear()
+        change = 1 if redo else -1
+        self.undo_count += change
+        self.redo_count -= change
+        (self.app.redo if redo else self.app.undo)()
+        self.canvas.focus_set()
+
+    def set_sound(self, sound):
+        if sound != self.track.instrument:
+            self.edit(self.notes,sound)
+            self.hear(self.centre_pitch())
+        self.canvas.focus_set()
+
+    def set_grid(self, grid):
+        self.division = GRIDS[grid]
+        self.canvas.focus_set()
+        self.draw()
+
+    def set_tempo(self):
+        if self.app.roll is not self:
+            return
+        try:
+            bpm = int(self.tempo.get())
+            if not 30 <= bpm <= 300:
+                raise ValueError
+        except ValueError:
+            self.sync()
+            self.hint.config(text="Bitte ein Tempo zwischen 30 und 300 BPM wählen.")
+            return
+        if bpm != self.track.bpm:
+            self.app.stop()
+            try:
+                tracks = [replace(t.with_notes(retime(t.notes,t.bpm,bpm)),bpm=bpm)
+                          if t.instrument else t for t in self.app.tracks]
+            except ValueError as exc:
+                self.sync()
+                self.hint.config(text=str(exc))
+                return
+            ratio = self.track.bpm/bpm
+            cursor = round(self.app.cursor*ratio)
+            region = tuple(round(x*ratio) for x in self.app.region) if self.app.region else None
+            self.selection.clear()
+            self.commit(tracks, (self.app.rows,region,cursor))
+            self.hint.config(text="Tempo für alle Notenspuren geändert · Aufnahmen bleiben an ihrer Position.")
+
+    def set_velocity(self, value):
+        self.velocity = {"Leise":55, "Normal":96, "Kräftig":124}[value]
+        if self.selection:
+            self.replace_selection({replace(n,velocity=self.velocity) for n in self.selection})
+        self.canvas.focus_set()
+
+    def centre_pitch(self):
+        return self.notes[0].pitch if self.notes else 36 if self.track.instrument=="Bass" else 60
+
+    def resize(self, _):
+        if self.top is None:
+            self.top = self.centre_pitch()+self.rows()//2
+        self.draw()
+
+    def rows(self):
+        return max(1,(self.canvas.winfo_height()-RULER)//ROW)
+
+    def span(self):
+        return max(1,(self.canvas.winfo_width()-KEY)/self.beat_px)
+
+    def extent(self):
+        end = max(self.app.duration(),self.app.cursor)
+        return max(64, math.ceil(end/self.beat/4)*4+16, self.span())
+
+    def vertical(self, mode, amount, unit=None):
+        if mode=="moveto":
+            self.top = HIGH-round(float(amount)*(HIGH-LOW+1))
+        else:
+            self.top -= int(amount)*(self.rows()-1 if unit=="pages" else 2)
+        self.draw()
+
+    def pan(self, mode, amount, unit=None):
+        if mode=="moveto":
+            self.start = float(amount)*self.extent()
+        else:
+            self.start += int(amount)*(self.span()*.8 if unit=="pages" else 1)
+        self.start = max(0,min(self.start,self.extent()-self.span()))
+        self.draw()
+
+    def zoom(self, factor, x=None):
+        at = (x-KEY) if x is not None and x>KEY else 0
+        beat = self.start+at/self.beat_px
+        self.beat_px = min(260,max(30,round(self.beat_px*factor)))
+        self.start = max(0,beat-at/self.beat_px)
+        self.draw()
+
+    def wheel(self, e):
+        steps = -1 if e.delta>0 else 1
+        if e.state & 4:
+            self.zoom(1.25**(-steps),e.x)
+        elif e.state & 1:
+            self.pan("scroll",2*steps)
+        else:
+            self.vertical("scroll",steps)
+        return "break"
+
+    def x(self, frame):
+        return KEY+(frame/self.beat-self.start)*self.beat_px
+
+    def frame(self, x, nearest=False):
+        step = max(0,(self.start+(x-KEY)/self.beat_px)*self.division)
+        return round((round(step) if nearest else math.floor(step))*self.beat/self.division)
+
+    def pitch(self, y):
+        return min(HIGH,max(LOW,self.top-(y-RULER)//ROW))
+
+    def y(self, pitch):
+        return RULER+(self.top-pitch)*ROW
+
+    def hit(self, e):
+        if e.x<KEY or e.y<RULER:
+            return None
+        pitch = self.pitch(e.y)
+        return next((n for n in reversed(self.notes) if n.pitch==pitch and
+                     self.x(n.start)<=e.x<max(self.x(n.end),self.x(n.start)+3)),None)
+
+    def seek(self, frame):
+        self.app.seek(frame)
+        self.canvas.focus_set()
+        self.draw()
+
+    def play_song(self):
+        self.set_tempo()
+        self.silence()
+        self.canvas.focus_set()
+        if not self.app.duration():
+            self.hint.config(text="Setze zuerst eine Note ins Raster oder lade eine Audiospur.")
+            return
+        self.app.play()
+        self.position()
+
+    def toggle_loop(self):
+        self.app.toggle_loop()
+        self.canvas.focus_set()
+        self.position()
+
+    def hover(self, e):
+        n = self.hit(e)
+        if e.y<RULER or e.x<KEY:
+            cursor = "hand2"
+        elif n:
+            cursor = "sb_h_double_arrow" if e.x>=self.x(n.end)-6 else "fleur"
+        else:
+            cursor = "crosshair"
+        self.canvas.config(cursor=cursor)
+        self.canvas.delete("hover")
+        if e.y>=RULER:
+            pitch = self.pitch(e.y)
+            y = self.y(pitch)
+            self.canvas.create_rectangle(0,y,4,y+ROW,fill=ACCENT,outline="",tags="hover")
+            self.readout.config(text=name(pitch)+"   ·   "+timestamp(n.start if n else self.frame(max(KEY,e.x))))
+
+    def press(self, e):
+        if not self.app.editable():
+            return
+        self.canvas.focus_set()
+        self.drag = None
+        if e.y<RULER:
+            if e.x<KEY:
+                self.start = 0
+            start = self.frame(max(e.x,KEY),True)
+            resume = self.app.transport.mode=="play" or bool(self.app.pending)
+            if resume:
+                self.app.stop(reveal=False)
+            self.seek(start)
+            self.drag = ("ruler",start,resume)
+            return
+        pitch = self.pitch(e.y)
+        if e.x<KEY:
+            self.hear(pitch)
+            return
+        n = self.hit(e)
+        if n is None:
+            start = self.frame(e.x)
+            step = self.beat/self.division
+            end = round((round(start/step)+1)*step)
+            n = Note(start,end,pitch,self.velocity)
+            self.selection.clear()
+            mode = "new"
+        else:
+            if e.state & 5:
+                self.selection.symmetric_difference_update({n})
+                self.draw()
+                return
+            if n not in self.selection:
+                self.selection = {n}
+            mode = "resize" if e.x>=self.x(n.end)-min(7,(self.x(n.end)-self.x(n.start))*.4) else "move"
+        self.drag = (mode,n,e.x,pitch)
+        self.pending = {n} if mode=="new" else self.selection.copy()
+        self.draw()
+        self.hear(pitch)
+
+    def moved(self, dx, dy):
+        dy = min(HIGH-max(n.pitch for n in self.selection),max(LOW-min(n.pitch for n in self.selection),dy))
+        step = self.beat/self.division
+        dx = max(dx,-round(min(n.start for n in self.selection)/step))
+        def shifted(n):
+            start = max(0,round((round(n.start/step)+dx)*step)) if dx else n.start
+            end = start+n.end-n.start
+            if dx and abs(n.end-round(n.end/step)*step)<1:
+                end = max(start+1,round((round(n.end/step)+dx)*step))
+            return Note(start,end,n.pitch+dy,n.velocity)
+        return {shifted(n) for n in self.selection}
+
+    def move(self, e):
+        if not self.drag:
+            return
+        mode,n,*rest = self.drag
+        if mode=="ruler":
+            end = self.frame(max(KEY,e.x),True)
+            self.app.region = tuple(sorted((n,end))) if end!=n else None
+            self.app.cursor = min(n,end)
+        else:
+            x,pitch = rest
+            step = self.beat/self.division
+            if mode=="new":
+                if abs(e.x-x)>3:
+                    start = min(n.start,self.frame(max(KEY,e.x)))
+                    end = max(n.end,self.frame(e.x+self.beat_px/self.division))
+                    self.pending = {replace(n,start=start,end=end)}
+            elif mode=="resize":
+                delta = self.frame(e.x,True)-n.end
+                self.pending = {replace(a,end=max(a.start+round(step),a.end+delta)) for a in self.selection}
+            else:
+                self.pending = self.moved(round((e.x-x)*self.division/self.beat_px),self.pitch(e.y)-pitch)
+            first = min(self.pending)
+            self.readout.config(text=f"{name(first.pitch)}   ·   {timestamp(first.start)}")
+        self.draw()
+
+    def release(self, e):
+        if not self.drag:
+            return
+        mode,n = self.drag[:2]
+        resume = mode=="ruler" and self.drag[2]
+        if mode!="ruler" and (abs(e.x-self.drag[2])>3 or self.pitch(e.y)!=self.drag[3]):
+            self.move(e)
+        self.drag = None
+        if mode=="ruler":
+            if resume:
+                self.play_song()
+            self.draw()
+        else:
+            self.replace_selection(self.pending)
+            if mode=="move" and self.pitch(e.y)!=n.pitch:
+                self.hear(self.pitch(e.y))
+
+    def remove_at(self, e):
+        n = self.hit(e)
+        if n:
+            self.selection = {n}
+            self.replace_selection(set())
+
+    def replace_selection(self, notes):
+        unchanged = set(self.notes)-self.selection
+        self.selection = set(notes)
+        self.edit(unchanged | self.selection)
+
+    def nudge(self, dx, dy):
+        if self.selection:
+            self.replace_selection(self.moved(dx,dy))
+            if dy:
+                self.hear(min(self.selection).pitch)
+        return "break"
+
+    def shortcut(self, key):
+        if key == "<space>":
+            self.play_song()
+        elif key == "<Escape>":
+            if self.drag:
+                self.drag = None
+                self.draw()
+            elif self.app.transport.mode or self.app.pending:
+                self.app.stop()
+            else:
+                self.leave()
+        elif key == "<l>":
+            self.toggle_loop()
+        elif key == "<Home>":
+            self.start = 0
+            self.seek(0)
+        elif key == "<End>":
+            self.start = max(0,self.app.duration()/self.beat-self.span()+1)
+            self.seek(self.app.duration())
+        elif key == "<Control-s>":
+            self.save()
+        elif key == "<Control-Shift-S>":
+            self.save(True)
+        elif key in ("<Control-y>","<Control-z>","<Control-Shift-Z>"):
+            self.history(key!="<Control-z>")
+        elif key in ("<Control-1>","<Control-3>"):
+            self.zoom(1.3 if key=="<Control-1>" else 1/1.3)
+        elif key == "<Control-a>":
+            self.selection = set(self.notes)
+            self.draw()
+        elif key == "<Control-v>" and self.app.note_copy:
+            self.selection.clear()
+            start = self.frame(self.x(self.app.cursor),True)
+            pitch = self.app.note_copy[0].pitch
+            if not self.top-self.rows()<pitch<=self.top:
+                self.top = pitch+self.rows()//2
+            self.replace_selection({n.shift(start) for n in self.app.note_copy})
+        elif self.selection:
+            left = min(self.selection).start
+            if key in ("<Control-c>","<Control-x>"):
+                self.app.note_copy = tuple(n.shift(-left) for n in self.selection)
+            if key in ("<Delete>","<BackSpace>","<Control-x>","<Control-k>"):
+                self.replace_selection(set())
+            elif key=="<Control-d>":
+                length = max(n.end for n in self.selection)-left
+                copied = {n.shift(length) for n in self.selection}
+                self.selection.clear()
+                self.replace_selection(copied)
+
+    def draw(self):
+        if self.top is None:
+            return
+        c = self.canvas
+        c.delete("all")
+        width,height = c.winfo_width(), c.winfo_height()
+        self.start = max(0,min(self.start,self.extent()-self.span()))
+        self.top = min(HIGH,max(LOW+self.rows()-1,self.top))
+        total = HIGH-LOW+1
+        self.vbar.set((HIGH-self.top)/total,min(1,(HIGH-self.top+self.rows())/total))
+        self.hbar.set(self.start/self.extent(),(self.start+self.span())/self.extent())
+        c.create_rectangle(0,0,width,RULER,fill=PAPER,outline="")
+        c.create_text(KEY/2,RULER/2,text="Start",font=("Segoe UI",9,"bold"),fill=SOFT)
+        for pitch in range(self.top,max(LOW-1,self.top-self.rows()-2),-1):
+            y = self.y(pitch)
+            dark = pitch%12 in BLACK
+            c.create_rectangle(KEY,y,width,y+ROW,fill="#111623" if dark else "#191f2e",outline="")
+            if pitch%12 == 0:
+                c.create_line(KEY,y+ROW-1,width,y+ROW-1,fill="#394762")
+            c.create_rectangle(0,y,KEY-1,y+ROW-1,fill="#273147" if dark else "#c5d0e3",outline="")
+            if dark:
+                c.create_rectangle(0,y,58,y+ROW-1,fill="#0b101b",outline="")
+            if pitch%12==0:
+                c.create_rectangle(0,y,KEY-1,y+ROW-1,fill="#91e4d7",outline="")
+            c.create_text(46 if dark else KEY-13,y+ROW/2,text=name(pitch),anchor="e",
+                          font=("Segoe UI",9,"bold" if pitch%12==0 else "normal"),
+                          fill=LIGHT if dark else "#1c2a43")
+        div = self.division
+        for step in range(math.ceil(self.start*div), math.ceil((self.start+self.span())*div)):
+            x = KEY+(step/div-self.start)*self.beat_px
+            bar, beat = div*4, step%div==0
+            major = step%bar==0
+            c.create_line(x,0 if major else RULER-6 if beat else RULER,x,height,
+                          fill="#424f69" if major else "#313d55" if beat else "#21293b")
+            if major or (beat and self.beat_px>66):
+                text = f"Takt {step//bar+1}" if major else str((step//div)%4+1)
+                c.create_text(x+7,RULER/2,text=text,anchor="w",fill=INK if major else "#8493ae",
+                              font=("Segoe UI",11,"bold") if major else ("Segoe UI",8))
+        if self.app.region:
+            a,b = self.app.region
+            c.create_rectangle(max(KEY,self.x(a)),RULER-5,max(KEY,self.x(b)),RULER,fill=ACCENT,outline="")
+        moving = self.drag and self.drag[0]!="ruler"
+        for n in self.ghosts:
+            self.bar(n,width,height,ghost=True)
+        for n in self.notes:
+            if not moving or n not in self.selection:
+                self.bar(n,width,height,n in self.selection)
+        if moving:
+            for n in self.pending:
+                self.bar(n,width,height,True)
+        self.position(False)
+
+    def bar(self, n, width, height, selected=False, ghost=False):
+        a,b,y = max(KEY,self.x(n.start)), min(width,self.x(n.end)), self.y(n.pitch)
+        if b<=a or y>=height or y<RULER:
+            return
+        c = self.canvas
+        color = "#3b4a66" if ghost else "#8ecbff" if selected else ACCENT
+        if not selected and not ghost and self.track.instrument=="Bass":
+            color="#b9a2ff"
+        c.create_rectangle(a+1,y+2,max(a+3,b-1),y+ROW-2,fill=color,outline=INK if selected else "")
+        if b-a>35 and not ghost:
+            c.create_text(a+6,y+ROW/2,anchor="w",text=name(n.pitch),font=("Segoe UI",8,"bold"),fill=BG)
+        if b-a>15 and not ghost:
+            c.create_line(b-5,y+7,b-5,y+ROW-7,fill="#345570")
+
+    def position(self, follow=True):
+        app = self.app
+        playing = app.transport.mode=="play"
+        frame = app.transport.location() if playing else app.cursor
+        self.timer.config(text=timestamp(frame).zfill(9))
+        self.play.config(image=app.art.icon("stop" if playing or app.pending else "play","dark"))
+        self.loop.config(text="Loop an" if app.loop else "Loop",
+                         style=self.play.cget("style") if app.loop else self.app.loop_style)
+        c = self.canvas
+        x = self.x(frame)
+        if playing and follow and not KEY<=x<c.winfo_width():
+            self.start = max(0,int(frame/self.beat))
+            self.draw()
+            return
+        c.delete("head")
+        if playing:
+            for n in self.notes:
+                if n.start>frame:
+                    break
+                if frame<n.end and self.y(n.pitch)>=RULER:
+                    y = self.y(n.pitch)
+                    c.create_rectangle(1,y,KEY-1,y+ROW-1,fill=ACCENT,outline="",tags="head")
+                    c.create_text(KEY-13,y+ROW/2,text=name(n.pitch),anchor="e",
+                                  font=("Segoe UI",9,"bold"),fill=BG,tags="head")
+        if KEY<=x<c.winfo_width():
+            c.create_line(x,0,x,c.winfo_height(),fill=ACCENT,width=1,tags="head")
+            c.create_polygon(x-6,1,x+6,1,x,9,fill=ACCENT,tags="head")

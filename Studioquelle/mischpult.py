@@ -19,6 +19,7 @@ from stimmen import correct
 import melodie
 import effekte
 import pegel
+import instrumente
 from vorhoeren import normalize
 
 RATE = pegel.RATE
@@ -39,6 +40,7 @@ def resample(audio, source_rate, target_rate):
 @dataclass(eq=False)
 class Asset:
     samples: np.ndarray
+    score: tuple = ()
     peaks: np.ndarray = field(init=False)
 
     def __post_init__(self):
@@ -49,6 +51,11 @@ class Asset:
             raise ValueError("Die Aufnahme enthält ungültige Samples.")
         self.samples.flags.writeable = False
         self.peaks = np.maximum.reduceat(np.abs(self.samples), np.arange(0,len(self.samples),512), axis=0)
+
+
+@lru_cache(maxsize=192)
+def short_note_asset(sound, score):
+    return Asset(instrumente.synthesize(sound, score), score)
 
 
 @dataclass(frozen=True)
@@ -91,6 +98,8 @@ class Track:
     hall: int = 0
     choir: int = 0
     monitor_guide: bool = False
+    instrument: str = ""
+    bpm: int = 120
 
     def preview(self):
         if self.role == "Gesang" and self.auto_mix and not self.dry:
@@ -99,6 +108,9 @@ class Track:
         return self
 
     def __post_init__(self):
+        if self.instrument and (self.instrument not in instrumente.SOUNDS or self.role != "Keyboard"
+                                or type(self.bpm) is not int or not 30 <= self.bpm <= 300):
+            raise ValueError("Ungültige Instrumentenspur oder ungültiges Tempo.")
         if self.channels not in (0,1,2):
             raise ValueError("Eine Audiospur benötigt einen oder zwei Kanäle.")
         channels = max(self.channels,self.asset.samples.shape[1])
@@ -110,6 +122,25 @@ class Track:
     def empty(cls, name, channels):
         return cls(Asset(np.zeros((1,channels),dtype="float32")),name,"Gesang",0,
                    tune=False,clarity=False,balance=True)
+
+    @classmethod
+    def instrument_track(cls, name, sound, bpm=120):
+        return replace(cls.empty(name,1), role="Keyboard", instrument=sound, bpm=bpm, balance=False)
+
+    @property
+    def notes(self):
+        return tuple(instrumente.clip_notes(self.clips)) if self.instrument else ()
+
+    def with_notes(self, notes, sound=None):
+        lane = replace(self, instrument=sound or self.instrument)
+        clips = []
+        for offset, score in instrumente.chords(notes):
+            if max(n.end for n in score) <= 2*RATE:
+                asset = short_note_asset(lane.instrument, score)
+            else:
+                asset = Asset(instrumente.synthesize(lane.instrument, score), score)
+            clips.append(Clip(asset, 0, len(asset.samples), offset))
+        return lane._replace_clips(tuple(clips))
 
     @property
     def clips(self):
@@ -132,6 +163,13 @@ class Track:
         clips = tuple(sorted(clips, key=lambda clip: clip.offset))
         if clips == self.clips:
             return self
+        if self.instrument:
+            if any(not c.asset.score for c in clips):
+                raise ValueError("Für Aufnahmen und Audiodateien bitte eine Audiospur wählen.")
+            return self.with_notes(instrumente.clip_notes(clips))
+        return self._replace_clips(clips)
+
+    def _replace_clips(self, clips):
         if not clips:
             return replace(self, start=0, stop=0, offset=0, extra_clips=(), clip_name="")
         first = clips[0]
@@ -238,7 +276,7 @@ class Mixer:
         parts = []
         for lane in tracks:
             for clip in lane.takes():
-                part = lane.with_clips((clip,)).preview()
+                part = lane._replace_clips((clip,)).preview()
                 parts.append(part)
                 owners[part] = lane
         tracks = tuple(parts)
@@ -352,6 +390,12 @@ def save_project(path, tracks):
                 entry = {k: v for k, v in vars(t).items()
                          if k not in ("asset", "start", "stop", "offset", "extra_clips","clip_name")}
                 entry["clips"] = []
+                if t.instrument:
+                    entry["notes"] = [[n.start,n.end,n.pitch,n.velocity] for n in t.notes]
+                    entries.append(entry)
+                    continue
+                entry.pop("instrument")
+                entry.pop("bpm")
                 for clip in t.clips:
                     member = assets.setdefault(clip.asset, f"spuren/{len(assets)}.wav")
                     entry["clips"].append(dict(file=member, start=clip.start, stop=clip.stop, offset=clip.offset, name=clip.name))
@@ -362,7 +406,8 @@ def save_project(path, tracks):
                     raw.seek(0)
                     with archive.open(member, "w", force_zip64=True) as dest:
                         shutil.copyfileobj(raw, dest, length=1024*1024)
-            archive.writestr("projekt.json", json.dumps({"version": 5, "tracks": entries}, ensure_ascii=False))
+            version = 6 if any(t.instrument for t in tracks) else 5
+            archive.writestr("projekt.json", json.dumps({"version": version, "tracks": entries}, ensure_ascii=False))
     atomic_file(path, write)
 
 
@@ -370,7 +415,7 @@ def load_project(path):
     tracks = []
     with ZipFile(path) as archive:
         manifest = json.loads(archive.read("projekt.json"))
-        if manifest.get("version") not in (1, 2, 3, 4, 5):
+        if manifest.get("version") not in (1, 2, 3, 4, 5, 6):
             raise ValueError("Diese Projektversion wird nicht unterstützt.")
         assets = {}
         empty = Asset(np.zeros((1,1), dtype="float32"))
@@ -383,6 +428,7 @@ def load_project(path):
             else:
                 parts = [dict(file=data.pop("file"), start=data.pop("start",0),
                               stop=data.pop("stop"), offset=data.pop("offset",0))]
+            score = data.pop("notes", None)
             clips = []
             for part in parts:
                 name = part["file"]
@@ -395,7 +441,13 @@ def load_project(path):
                         or clip.offset < (clips[-1].end if clips else 0)):
                     raise ValueError("Ungültige Clipposition im Projekt.")
                 clips.append(clip)
-            track = Track(asset=empty, stop=0, **data).with_clips(clips)
+            track = Track(asset=empty, stop=0, **data)
+            if track.instrument:
+                if clips or not isinstance(score,list) or any(not isinstance(n,list) or len(n)!=4 for n in score):
+                    raise ValueError("Ungültige Noten im Projekt.")
+                track = track.with_notes(instrumente.Note(*n) for n in score)
+            else:
+                track = track.with_clips(clips)
             if (track.role not in ROLES or track.tuning_mode not in ("scale", "music")
                     or not 0 <= track.offset or not -1 <= track.key < len(KEYS)
                     or not all(type(v) is int and 0 <= v <= 100 for v in (track.hall, track.choir))

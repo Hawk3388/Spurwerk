@@ -11,6 +11,14 @@ Dein erster Mix
 3. Wähle die Gesangsspur und starte die Wiedergabe. Klicke rechts auf „Natürlich“, „Pop“ oder „Hart“. Die Einstellung wirkt nur auf diese Spur. Der Regler oben blendet zwischen Original und Auto-Tune um. Ein Klick auf eine Beschriftung springt direkt zur jeweiligen Fassung. Der Regler wirkt nur beim Mithören.
 4. Über „Speichern“ behältst du die Originalaufnahmen und alle Einstellungen in einer .songstudio-Datei. „Exportieren“ erzeugt die fertige WAV- oder MP3-Datei.
 
+Eigene Basslinie oder Melodie
+1. Wähle auf der Startseite „Notenspur erstellen“ oder im Song „+ Spur → Bass-Spur hinzufügen“ bzw. „Melodiespur hinzufügen“.
+2. Wähle den Klang und stelle das Tempo passend zum Song ein. Das Tempo gilt für alle Notenspuren. Aufnahmen bleiben unverändert.
+3. Klicke auf die Tasten links zum Vorhören. Klicke ins Raster für kurze Töne oder ziehe für längere Töne. Die Tonhöhe steigt nach oben, die Zeit läuft nach rechts. Für einen Akkord setze mehrere Noten übereinander.
+4. Ziehe die Note zum Verschieben oder den rechten Rand für die Länge. Rechtsklick löscht. Umschalt+Klick erweitert die Auswahl. Mit Pfeiltasten verschiebst du die Auswahl, mit Strg+D wiederholst du sie. Strg+C kopiert, Strg+V fügt am Abspielkopf ein. Strg+Z macht den letzten Schritt rückgängig.
+5. Klicke oben in die Taktleiste zum Positionieren oder ziehe dort einen Bereich auf. L schaltet die Wiederholung ein und aus. Die Leertaste startet und stoppt die Wiedergabe. Das Mausrad scrollt durch die Tonhöhen, mit Umschalt durch die Zeit und mit Strg zoomst du.
+6. Über „Alle Spuren“ kehrst du zurück. Klicke in die Notenspur, um weiterzuarbeiten. Speichere als .songstudio, damit du die Noten später ändern kannst. Projekte mit Notenspuren brauchen Spurwerk 0.4.0 oder neuer.
+
 Die Stimme auf die Musik abstimmen
 Unter „Stimme → Mehr“ findest du „Melodie folgen“, Tonart und Klangregler. Spurwerk erkennt gesungene Töne und zieht sie in Richtung der Töne, die an derselben Stelle im Instrumental oder Keyboard hervortreten. Bei unklarer Begleitung verwendet es die ermittelte Tonart oder die nächstliegenden Halbtöne. Unter „Tonart automatisch“ kannst du die erlaubte Tonart auch selbst wählen.
 Für eine bestimmte Melodie lade über „Melodievorlage laden“ eine einzelne Referenzstimme oder einstimmig gespielte Melodie. Bei „Gods plan“ eignen sich die Datei mit „(Instrumental)“ als Beat und die Datei mit „(Vocals)“ als Melodievorlage. Lade deinen eigenen Take als Gesang. Schiebe die Vorlage so, dass die Phrasen am gleichen Zeitpunkt wie dein Take beginnen.

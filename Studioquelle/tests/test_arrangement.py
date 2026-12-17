@@ -284,6 +284,7 @@ class ArrangementTests(unittest.TestCase):
             self.assertEqual(app.transport.location(),RATE)
             app.transport.position = len(app.transport.audio)
             app.transport.finished.set()
+            app.root.after_cancel(app.tick_job)
             app.tick()
             self.assertFalse(app.transport.mode)
             self.assertEqual(app.cursor,RATE)
@@ -398,6 +399,7 @@ class ArrangementTests(unittest.TestCase):
                 app.transport.duplex(voice,output,len(voice),SimpleNamespace(outputBufferDacTime=0,inputBufferAdcTime=0),
                                      SimpleNamespace(input_overflow=False))
                 np.testing.assert_allclose(output,.4)
+                app.root.after_cancel(app.tick_job)
                 app.tick()
                 self.assertIn("Auto-Pegel +17.1 dB",app.status["text"])
                 app.record_btn.invoke()

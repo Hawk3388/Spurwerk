@@ -1,0 +1,235 @@
+"""Instrumentenspuren im Editor, Projekt und fertigen Audiomix."""
+from dataclasses import replace
+from pathlib import Path
+import sys
+import tempfile
+import tkinter as tk
+import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+
+import numpy as np
+import soundfile as sf
+
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
+from arrangement import LEFT
+from autoexport import export_mix
+from instrumente import Note, SOUNDS, retime, tone
+from mischpult import Asset, Clip, Mixer, RATE, Track, load_project, save_project
+from pianoroll import KEY, ROW
+from songstudio import Studio
+import schnitt
+import vorhoeren
+
+
+class InstrumentTests(unittest.TestCase):
+    def test_pitch_and_envelope(self):
+        for sound in SOUNDS:
+            data = tone(sound,69,RATE)
+            self.assertEqual(len(data),RATE)
+            self.assertEqual(data[0],0)
+            self.assertEqual(data[-1],0)
+            self.assertAlmostEqual(np.argmax(np.abs(np.fft.rfft(data))),440,delta=2)
+        with self.assertRaises(ValueError):
+            Note(0,0,45)
+        with self.assertRaises(ValueError):
+            Note(20,40,400)
+        with self.assertRaises(ValueError):
+            tone("Bass",36,RATE*1000)
+
+    def test_score_roundtrip_and_export(self):
+        bass = Track.instrument_track("Bass","Bass",98).with_notes([
+            Note(0,RATE,36,55),Note(RATE,2*RATE,43)])
+        keys = Track.instrument_track("Melodie","E-Piano",98).with_notes([
+            Note(RATE//2,RATE,60),Note(RATE//2,3*RATE//2,67,124)])
+        empty = Track.instrument_track("Leer","Pluck",98)
+        original = Mixer().render([bass,keys])[0]
+        self.assertEqual(original.shape,(2*RATE,2))
+        np.testing.assert_allclose(original,vorhoeren.original([bass,keys])[0])
+        base = Mixer().render([bass,replace(keys,mute=True)])[0]
+        np.testing.assert_allclose(original[:RATE//2],base[:RATE//2])
+        self.assertGreater(np.max(np.abs(original-base)),.05)
+        np.testing.assert_allclose(base,Mixer().render([replace(bass,solo=True),keys])[0])
+        with tempfile.TemporaryDirectory() as folder:
+            project = Path(folder)/"Demo.songstudio"
+            save_project(project,[bass,keys,empty])
+            with ZipFile(project) as archive:
+                self.assertEqual(archive.namelist(),["projekt.json"])
+            tracks = load_project(project)
+            for before, after in zip((bass,keys,empty),tracks):
+                self.assertEqual(after.notes,before.notes)
+                self.assertEqual(after.instrument,before.instrument)
+                self.assertEqual(after.bpm,98)
+            for ext in (".wav",".mp3"):
+                dest = project.with_suffix(ext)
+                export_mix(dest,tracks,Mixer())
+                data, rate = sf.read(dest)
+                self.assertEqual(rate,RATE)
+                self.assertEqual(data.shape,original.shape)
+                self.assertGreater(np.corrcoef(original[:,0],data[:,0])[0,1],.98)
+                if ext==".wav":
+                    np.testing.assert_allclose(data,original,atol=2e-7)
+
+    def test_slicing_chords_timing_and_paste(self):
+        notes = (Note(0,RATE,60),Note(RATE//2,2*RATE,64))
+        t = Track.instrument_track("Melodie","Pluck").with_notes(notes)
+        self.assertEqual(len(t.clips),1)
+        self.assertEqual(t.notes,notes)
+        result = t.with_clips(schnitt.section(t.clips,RATE//2,2*RATE,-RATE//2))
+        self.assertEqual(result.notes,(Note(0,RATE//2,60),Note(0,3*RATE//2,64)))
+        self.assertEqual(tuple(retime(notes,120,60)),(Note(0,2*RATE,60),Note(RATE,4*RATE,64)))
+        with self.assertRaises(ValueError):
+            t.with_clips([Clip(Asset(np.zeros((500,1),np.float32)),0,500,0)])
+
+
+class RollTests(unittest.TestCase):
+    def setUp(self):
+        try:
+            self.root = tk.Tk()
+        except tk.TclError as exc:
+            self.skipTest(str(exc))
+        self.app = Studio(self.root)
+        self.addCleanup(self.close)
+        self.root.geometry("940x620")
+        self.root.update()
+        for target in ("pianoroll.audio_rate","transport.audio_rate","pianoroll.sd.play",
+                       "pianoroll.sd.stop","transport.sd.OutputStream"):
+            mock = patch(target,return_value=(RATE,2)) if target.endswith("rate") else patch(target)
+            mock.start()
+            self.addCleanup(mock.stop)
+        self.app.track_menu.invoke("Bass-Spur hinzufügen")
+        self.root.update()
+        self.roll = self.app.roll
+        self.canvas = self.roll.canvas
+        self.assertEqual(self.roll.track.instrument,"Bass")
+        self.clock = 1000
+
+    def close(self):
+        self.app.stop()
+        self.app.closed = True
+        self.app.executor.shutdown(wait=True,cancel_futures=True)
+        self.root.destroy()
+
+    def gesture(self,x,y,dx=0,dy=0):
+        self.clock += 1000
+        self.canvas.event_generate("<Button-1>",x=x,y=y,time=self.clock)
+        if dx or dy:
+            self.canvas.event_generate("<B1-Motion>",x=x+dx,y=y+dy,time=self.clock+20)
+        self.canvas.event_generate("<ButtonRelease-1>",x=x+dx,y=y+dy,time=self.clock+50)
+        self.root.update()
+
+    def key(self,key):
+        # Windows does not dispatch synthetic keystrokes to a background Tk window.
+        self.canvas.focus_force()
+        self.root.update()
+        self.assertIs(self.root.focus_get(),self.canvas)
+        self.canvas.event_generate(key)
+        self.root.update()
+
+    def test_edit_return_reopen(self):
+        app, roll = self.app, self.roll
+        y = roll.y(36)+10
+        self.gesture(KEY+5,y)
+        self.assertEqual(roll.notes,(Note(0,RATE//4,36),))
+        self.gesture(KEY+36,y,38)
+        self.assertEqual(roll.notes,(Note(0,RATE//2,36),))
+        self.gesture(KEY+12,y,76,-2*ROW)
+        self.assertEqual(roll.notes,(Note(RATE//2,RATE,38),))
+        roll.set_velocity("Leise")
+        self.assertEqual(roll.notes[0].velocity,55)
+        self.key("<Control-d>")
+        self.assertEqual(len(roll.notes),2)
+        self.key("<Delete>")
+        self.assertEqual(len(roll.notes),1)
+        self.key("<Control-z>")
+        self.assertEqual(len(roll.notes),2)
+        self.key("<Control-y>")
+        self.assertEqual(len(roll.notes),1)
+        self.key("<Control-a>")
+        self.key("<Control-c>")
+        self.key("<Escape>")
+        self.assertIsNone(app.roll)
+        self.assertTrue(app.board.find_withtag("note"))
+        app.track_menu.invoke("Melodiespur hinzufügen")
+        self.root.update()
+        other = app.roll
+        self.assertEqual(other.ghosts,app.tracks[0].notes)
+        other.shortcut("<Control-v>")
+        self.assertEqual(other.notes,(Note(0,RATE//2,38,55),))
+        other.tempo.delete(0,"end")
+        other.tempo.insert(0,"60")
+        other.set_tempo()
+        self.assertEqual(app.tracks[0].notes,(Note(RATE,2*RATE,38,55),))
+        self.assertEqual(other.notes,(Note(0,RATE,38,55),))
+        other.set_sound("Fläche")
+        self.assertEqual(app.tracks[1].instrument,"Fläche")
+        other.leave()
+        self.root.update()
+        app.board.event_generate("<Button-1>",x=LEFT+5,y=app.row_tops[0]+45,time=20000)
+        self.root.update()
+        self.assertEqual(app.roll.notes,(Note(RATE,2*RATE,38,55),))
+        self.assertEqual(app.roll.track.bpm,60)
+
+    def test_transport_and_live_edits(self):
+        app,roll = self.app,self.roll
+        def ready():
+            while app.rendering:
+                app.executor.submit(lambda:None).result(timeout=10)
+                while not app.results.empty():
+                    callback,result = app.results.get()
+                    callback(result)
+
+        self.gesture(KEY+5,roll.y(36)+10,60)
+        self.gesture(KEY+5,roll.y(40)+10)
+        self.assertEqual(len(roll.notes),2)
+        ready()
+        roll.toggle_loop()
+        roll.play_song()
+        self.assertEqual(app.transport.mode,"play")
+        self.assertEqual(len(app.transport.audio),2*RATE)
+        self.assertFalse(app.transport.audio[RATE:].any())
+        roll.toggle_loop()
+        self.assertEqual(len(app.transport.audio),RATE//2)
+        roll.toggle_loop()
+        self.gesture(KEY+160,roll.y(43)+10)
+        ready()
+        self.assertTrue(app.transport.audio[RATE:].any())
+        roll.play_song()
+        self.gesture(KEY+38,12,114)
+        self.assertEqual(app.region,(RATE//4,RATE))
+        roll.play_song()
+        self.assertEqual(app.transport.loop_start,RATE//4)
+        self.assertEqual(len(app.transport.audio),RATE)
+        roll.play_song()
+        self.assertEqual(app.cursor,RATE//4)
+        self.canvas.event_generate("<Button-3>",x=KEY+5,y=roll.y(36)+10)
+        self.assertEqual(len(roll.notes),2)
+
+    def test_tempo_grid_and_recorded_audio(self):
+        app = self.app
+        self.roll.leave()
+        beat = Track(Asset(np.full((RATE,2),.1,np.float32)),"Beat","Beat",RATE,offset=RATE)
+        app.reset_project([beat],None)
+        app.add_instrument("E-Piano")
+        self.root.update()
+        roll = app.roll
+        roll.set_grid("1/16")
+        self.canvas = roll.canvas
+        self.gesture(KEY+77,roll.y(60)+5)
+        self.assertEqual(roll.notes,(Note(RATE//2,round(RATE*5/8),60),))
+        roll.tempo.delete(0,"end")
+        roll.tempo.insert(0,"90")
+        roll.set_tempo()
+        self.assertIs(app.tracks[0],beat)
+        self.assertEqual(roll.notes[0].start,round(RATE*60/90))
+        roll.leave()
+        app.add_instrument("Bass")
+        self.assertEqual(app.roll.track.bpm,90)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"Song.songstudio"
+            save_project(path,app.tracks)
+            backing, keys, bass = load_project(path)
+            self.assertEqual(backing.offset,RATE)
+            np.testing.assert_array_equal(backing.asset.samples,beat.asset.samples)
+            self.assertEqual(keys.notes,app.tracks[1].notes)
+            self.assertEqual(bass.notes,())

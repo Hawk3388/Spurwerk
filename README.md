@@ -10,6 +10,16 @@ Lade **Spurwerk-Setup.exe** für Windows x64 herunter. Der Installer richtet Spu
 
 Über **Projekt öffnen** (Strg+O) lädst du Audacity-Projekte (`.aup4`, `.aup3`, `.aup`) oder eigene `.songstudio`-Projekte. **Instrumental laden** fügt eine Audiodatei als Beat hinzu. Beim Exportieren als WAV oder MP3 verarbeitet Spurwerk die erkannten Gesangstakes. [Schnellstart und Tastenkürzel](Schnellstart.txt)
 
+## Bass und Melodie schreiben
+
+Wähle auf der Startseite **Notenspur erstellen** oder im Projekt **+ Spur → Bass-Spur hinzufügen** oder **Melodiespur hinzufügen**. In der Piano-Roll läuft die Zeit nach rechts. Je höher ein Balken liegt, desto höher klingt der Ton.
+
+- Klicke links auf eine Taste zum Vorhören. Klicke ins Raster für eine Note oder ziehe für einen längeren Ton. Mehrere Töne übereinander ergeben einen Akkord.
+- Ziehe einen Balken zum Verschieben oder seinen rechten Rand für die Länge. Rechtsklick löscht. Mit Umschalt+Klick wählst du mehrere Noten, mit Strg+D wiederholst du die Auswahl direkt dahinter.
+- Die Leertaste spielt alle hörbaren Spuren zusammen. Ziehe oben auf der Taktleiste einen Bereich auf und aktiviere **Loop** mit **L**. Mit **Alle Spuren** kehrst du zur Übersicht zurück. Ein Klick in die Notenspur öffnet sie wieder.
+
+Pro Spur stehen Bass, E-Piano, Pluck und Fläche zur Wahl. Alle Notenspuren verwenden denselben 4/4-Takt und starten bei 120 BPM. Stelle das Tempo passend zu deinem Beat ein. Aufnahmen und importierte Audiodateien behalten ihre Position und Geschwindigkeit. Speichere als `.songstudio`, damit die Noten bearbeitbar bleiben. Projekte mit Notenspuren benötigen mindestens Spurwerk 0.4.0. WAV und MP3 enthalten den fertigen Mix.
+
 ## Stimme und Effekte
 
 Beim Laden oder Aufnehmen von Gesang passt Spurwerk den Pegel jedes Takes an die gleichzeitig spielende Musik an. Die Originalaufnahme bleibt erhalten. **Auto-Pegel · Korrektur** regelt die Lautstärke relativ zum automatischen Vorschlag. Über **Stimme → Mehr → Pegel zur Musik** kannst du den Abgleich ausschalten.
