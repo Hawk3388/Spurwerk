@@ -53,9 +53,9 @@ class Asset:
         self.peaks = np.maximum.reduceat(np.abs(self.samples), np.arange(0,len(self.samples),512), axis=0)
 
 
-@lru_cache(maxsize=192)
-def short_note_asset(sound, score):
-    return Asset(instrumente.synthesize(sound, score), score)
+@lru_cache(maxsize=72)
+def short_note_asset(sound, score, timbre):
+    return Asset(instrumente.synthesize(sound, score, timbre), score)
 
 
 @dataclass(frozen=True)
@@ -100,6 +100,7 @@ class Track:
     monitor_guide: bool = False
     instrument: str = ""
     bpm: int = 120
+    timbre: tuple = instrumente.DEFAULT_TIMBRE
 
     def preview(self):
         if self.role == "Gesang" and self.auto_mix and not self.dry:
@@ -108,6 +109,10 @@ class Track:
         return self
 
     def __post_init__(self):
+        if (not isinstance(self.timbre, (tuple,list)) or len(self.timbre)!=3
+                or any(type(v) is not int or not 0 <= v <= 100 for v in self.timbre)):
+            raise ValueError("Ungültige Klangeinstellungen für die Notenspur.")
+        object.__setattr__(self,"timbre",tuple(self.timbre))
         if self.instrument and (self.instrument not in instrumente.SOUNDS or self.role != "Keyboard"
                                 or type(self.bpm) is not int or not 30 <= self.bpm <= 300):
             raise ValueError("Ungültige Instrumentenspur oder ungültiges Tempo.")
@@ -131,15 +136,22 @@ class Track:
     def notes(self):
         return tuple(instrumente.clip_notes(self.clips)) if self.instrument else ()
 
-    def with_notes(self, notes, sound=None):
-        lane = replace(self, instrument=sound or self.instrument)
+    def with_notes(self, notes, sound=None, timbre=None):
+        lane = replace(self, instrument=sound or self.instrument,
+                       timbre=self.timbre if timbre is None else timbre)
+        reuse = {}
+        if lane.instrument==self.instrument and lane.timbre==self.timbre:
+            reuse = {c.asset.score:c.asset for c in self.clips}
         clips = []
         for offset, score in instrumente.chords(notes):
-            if max(n.end for n in score) <= 2*RATE:
-                asset = short_note_asset(lane.instrument, score)
+            stop = max(n.end for n in score)
+            if score in reuse:
+                asset = reuse[score]
+            elif stop <= 2*RATE:
+                asset = short_note_asset(lane.instrument, score, lane.timbre)
             else:
-                asset = Asset(instrumente.synthesize(lane.instrument, score), score)
-            clips.append(Clip(asset, 0, len(asset.samples), offset))
+                asset = Asset(instrumente.synthesize(lane.instrument, score, lane.timbre), score)
+            clips.append(Clip(asset, 0, stop, offset))
         return lane._replace_clips(tuple(clips))
 
     @property
@@ -148,7 +160,17 @@ class Track:
             return ()
         return (Clip(self.asset, self.start, self.stop, self.offset, self.clip_name),) + self.extra_clips
 
+    @property
+    def sound_end(self):
+        if not self.clips:
+            return 0
+        last = self.clips[-1]
+        return last.offset+len(last.asset.samples) if self.instrument else last.end
+
     def takes(self):
+        # A key release may overlap the following note without changing edit points.
+        if self.instrument:
+            return [replace(c,stop=len(c.asset.samples)) for c in self.clips]
         # A split without a gap must not change gain or restart the effects.
         runs = []
         for clip in self.clips:
@@ -396,6 +418,7 @@ def save_project(path, tracks):
                     continue
                 entry.pop("instrument")
                 entry.pop("bpm")
+                entry.pop("timbre")
                 for clip in t.clips:
                     member = assets.setdefault(clip.asset, f"spuren/{len(assets)}.wav")
                     entry["clips"].append(dict(file=member, start=clip.start, stop=clip.stop, offset=clip.offset, name=clip.name))
@@ -406,7 +429,7 @@ def save_project(path, tracks):
                     raw.seek(0)
                     with archive.open(member, "w", force_zip64=True) as dest:
                         shutil.copyfileobj(raw, dest, length=1024*1024)
-            version = 6 if any(t.instrument for t in tracks) else 5
+            version = 7 if any(t.instrument for t in tracks) else 5
             archive.writestr("projekt.json", json.dumps({"version": version, "tracks": entries}, ensure_ascii=False))
     atomic_file(path, write)
 
@@ -415,7 +438,7 @@ def load_project(path):
     tracks = []
     with ZipFile(path) as archive:
         manifest = json.loads(archive.read("projekt.json"))
-        if manifest.get("version") not in (1, 2, 3, 4, 5, 6):
+        if manifest.get("version") not in (1, 2, 3, 4, 5, 6, 7):
             raise ValueError("Diese Projektversion wird nicht unterstützt.")
         assets = {}
         empty = Asset(np.zeros((1,1), dtype="float32"))

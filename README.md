@@ -18,7 +18,17 @@ Wähle auf der Startseite **Notenspur erstellen** oder im Projekt **+ Spur → B
 - Ziehe einen Balken zum Verschieben oder seinen rechten Rand für die Länge. Rechtsklick löscht. Mit Umschalt+Klick wählst du mehrere Noten, mit Strg+D wiederholst du die Auswahl direkt dahinter.
 - Die Leertaste spielt alle hörbaren Spuren zusammen. Ziehe oben auf der Taktleiste einen Bereich auf und aktiviere **Loop** mit **L**. Mit **Alle Spuren** kehrst du zur Übersicht zurück. Ein Klick in die Notenspur öffnet sie wieder.
 
-Pro Spur stehen Bass, E-Piano, Pluck und Fläche zur Wahl. Alle Notenspuren verwenden denselben 4/4-Takt und starten bei 120 BPM. Stelle das Tempo passend zu deinem Beat ein. Aufnahmen und importierte Audiodateien behalten ihre Position und Geschwindigkeit. Speichere als `.songstudio`, damit die Noten bearbeitbar bleiben. Projekte mit Notenspuren benötigen mindestens Spurwerk 0.4.0. WAV und MP3 enthalten den fertigen Mix.
+**Klang** bietet Bass, Pick-Bass, E-Piano, Wurli, Gitarre, Pluck und Fläche. Über **Formen** regelst du Brillanz, Ausklang und Raum pro Spur. **Anschlag** bestimmt die Stärke der ausgewählten und der nächsten Noten. Beim E-Piano und Wurli wechseln je nach Anschlag die Aufnahmen. Beginne für eine ruhigere Melodie mit „Leise“ und betone einzelne Noten mit „Normal“ oder „Kräftig“.
+
+Ziehe mit gedrückter Umschalttaste im freien Raster einen Rahmen um die gewünschte Passage. Die Pfeiltasten verschieben die Auswahl, Umschalt+↑ oder Umschalt+↓ versetzt sie um eine Oktave. Die Position der Noten bleibt beim Ändern des Ausklangs erhalten.
+
+Alle Notenspuren verwenden denselben 4/4-Takt und starten bei 120 BPM. Stelle das Tempo passend zu deinem Beat ein. Aufnahmen und importierte Audiodateien behalten ihre Position und Geschwindigkeit. Speichere als `.songstudio`, damit die Noten bearbeitbar bleiben. Ältere Projekte verwenden beim Öffnen die neuen Klänge. Neu gespeicherte Projekte mit Notenspuren benötigen mindestens Spurwerk 0.5.0. WAV und MP3 enthalten den fertigen Mix.
+
+### Instrumentenaufnahmen
+
+E-Piano und Wurli verwenden Aufnahmen von Greg Sullivan, für SFZ aufbereitet von kinwie. [Greg Sullivan’s E-Pianos](https://github.com/sfzinstruments/GregSullivan.E-Pianos) · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) · [Bearbeitungen und Quellen](Studioquelle/medien/E-Pianos.txt)
+
+Die Saiteninstrumente verwenden FreePats-Aufnahmen von Andrea Biasior und Roberto. [Bass Guitar YR](https://freepats.zenvoid.org/ElectricGuitar/clean-electric-bass.html) · [Spanish classical guitar](https://freepats.zenvoid.org/Guitar/acoustic-guitar.html) · [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) · [Bearbeitungen](Studioquelle/medien/Saiten.txt)
 
 ## Stimme und Effekte
 

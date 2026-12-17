@@ -21,9 +21,12 @@ def backing(tracks, mix):
         if solo and not t.solo:
             continue
         gain = 10 ** (t.gain/20)
-        for clip in t.clips:
-            audio = clip.asset.samples[clip.start:clip.stop]
-            mix[clip.offset:clip.end] += audio if gain == 1 else audio * gain
+        for clip in t.takes():
+            end = min(clip.end,len(mix))
+            if end <= clip.offset:
+                continue
+            audio = clip.asset.samples[clip.start:clip.start+end-clip.offset]
+            mix[clip.offset:end] += audio if gain == 1 else audio * gain
     return levels(mix) if instruments else np.empty(0)
 
 

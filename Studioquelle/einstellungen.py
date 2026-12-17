@@ -6,7 +6,7 @@ from sounddevice import PortAudioError
 from transport import devices
 from threading import Event
 import tkinter as tk
-from tkinter import ttk
+from tkinter import ttk, messagebox
 
 from mischpult import atomic_file
 from oberflaeche import BG, PAPER, INK, SOFT, ACCENT, FIELD, LIGHT, button, label, dark_titlebar
@@ -114,12 +114,20 @@ class Settings(tk.Toplevel):
         self.action.pack(anchor="w", pady=(4, 0))
         self.dismiss_button = button(self, "Schließen", self.dismiss, FIELD, INK)
         self.dismiss_button.pack(anchor="e", pady=(16, 0))
+        credits = button(title,"Klänge",self.show_credits,PAPER,SOFT)
+        credits.place(relx=1,y=5,anchor="ne")
         self.update_idletasks()
         x = studio.root.winfo_rootx() + (studio.root.winfo_width() - self.winfo_reqwidth()) // 2
         y = studio.root.winfo_rooty() + (studio.root.winfo_height() - self.winfo_reqheight()) // 2
         self.geometry(f"+{max(0,x)}+{max(0,y)}")
         self.grab_set()
         self.action.focus_set()
+
+    def show_credits(self):
+        media = Path(__file__).with_name("medien")
+        text = "\n\n".join((media/f).read_text(encoding="utf-8").strip()
+                           for f in ("E-Pianos.txt","Saiten.txt"))
+        messagebox.showinfo("Instrumente und Lizenzen",text,parent=self)
 
     def save_devices(self, _):
         selected = [options[box.current()] for options, box in zip(self.options, self.selectors)]

@@ -14,6 +14,7 @@ import soundfile as sf
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from arrangement import LEFT
 from autoexport import export_mix
+from autoexport import timeline
 from instrumente import Note, SOUNDS, retime, tone
 from mischpult import Asset, Clip, Mixer, RATE, Track, load_project, save_project
 from pianoroll import KEY, ROW
@@ -23,6 +24,44 @@ import vorhoeren
 
 
 class InstrumentTests(unittest.TestCase):
+    def test_velocity_changes_character_and_long_notes_decay(self):
+        for sound in SOUNDS:
+            with self.subTest(sound=sound):
+                pitch = 36 if "Bass" in sound else 64
+                quiet = tone(sound,pitch,RATE,32)
+                hard = tone(sound,pitch,RATE,124)
+                self.assertGreater(np.std(hard),np.std(quiet))
+                self.assertLess(np.corrcoef(quiet,hard)[0,1],.9999)
+                for key in (24,96):
+                    sustained = tone(sound,key,3*RATE)
+                    self.assertTrue(np.all(np.isfinite(sustained)))
+                    self.assertGreater(np.max(np.abs(sustained)),.01)
+
+    def test_release_plays_past_key_up_without_moving_notes(self):
+        notes = (Note(0,RATE//4,60),Note(RATE//4,RATE//2,67))
+        piano = Track.instrument_track("Piano","E-Piano").with_notes(notes,timbre=(74,70,44))
+        samples = Mixer().render([piano])[0]
+        self.assertEqual(piano.notes,notes)
+        self.assertEqual(piano.clips[1].offset,RATE//4)
+        self.assertGreater(piano.takes()[0].end,RATE//4)
+        self.assertGreater(np.std(samples[RATE//2:]),.001)
+        self.assertGreater(np.std(samples[:,0]-samples[:,1]),.001)
+        np.testing.assert_allclose(samples,vorhoeren.original([piano])[0])
+        np.testing.assert_allclose(samples,timeline([piano],len(samples),2,True))
+        dry = piano.with_notes(notes,timbre=(74,0,0))
+        self.assertLess(dry.sound_end,piano.sound_end)
+        self.assertEqual(dry.asset.samples.shape[1],1)
+        edited = piano.with_notes(notes+(Note(RATE,2*RATE,71),))
+        self.assertIs(edited.asset,piano.asset)
+        with self.assertRaises(ValueError):
+            replace(piano,timbre=(50,200,0))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"Klang.songstudio"
+            save_project(path,[piano])
+            loaded, = load_project(path)
+            self.assertEqual(loaded.timbre,piano.timbre)
+            np.testing.assert_array_equal(samples,Mixer().render([loaded])[0])
+
     def test_pitch_and_envelope(self):
         for sound in SOUNDS:
             data = tone(sound,69,RATE)
@@ -44,7 +83,8 @@ class InstrumentTests(unittest.TestCase):
             Note(RATE//2,RATE,60),Note(RATE//2,3*RATE//2,67,124)])
         empty = Track.instrument_track("Leer","Pluck",98)
         original = Mixer().render([bass,keys])[0]
-        self.assertEqual(original.shape,(2*RATE,2))
+        self.assertEqual(original.shape,(max(bass.sound_end,keys.sound_end),2))
+        self.assertGreater(len(original),2*RATE)
         np.testing.assert_allclose(original,vorhoeren.original([bass,keys])[0])
         base = Mixer().render([bass,replace(keys,mute=True)])[0]
         np.testing.assert_allclose(original[:RATE//2],base[:RATE//2])
@@ -189,7 +229,8 @@ class RollTests(unittest.TestCase):
         self.assertEqual(len(app.transport.audio),2*RATE)
         self.assertFalse(app.transport.audio[RATE:].any())
         roll.toggle_loop()
-        self.assertEqual(len(app.transport.audio),RATE//2)
+        self.assertEqual(len(app.transport.audio),roll.track.sound_end)
+        self.assertGreater(roll.track.sound_end,RATE//2)
         roll.toggle_loop()
         self.gesture(KEY+160,roll.y(43)+10)
         ready()
@@ -200,10 +241,35 @@ class RollTests(unittest.TestCase):
         roll.play_song()
         self.assertEqual(app.transport.loop_start,RATE//4)
         self.assertEqual(len(app.transport.audio),RATE)
+        app.transport.position = RATE-50
+        block = np.empty((400,2),np.float32)
+        app.transport.send(block,len(block))
+        np.testing.assert_array_equal(block[49:51],0)
+        self.assertEqual(app.transport.position,RATE//4+350)
         roll.play_song()
         self.assertEqual(app.cursor,RATE//4)
         self.canvas.event_generate("<Button-3>",x=KEY+5,y=roll.y(36)+10)
         self.assertEqual(len(roll.notes),2)
+
+    def test_phrase_selection_and_timbre_controls(self):
+        roll = self.roll
+        roll.toggle_shape()
+        self.root.update()
+        self.assertTrue(roll.panel.winfo_ismapped())
+        self.gesture(KEY+4,roll.y(36)+10)
+        self.gesture(KEY+42,roll.y(38)+10)
+        self.gesture(KEY+130,roll.y(42)+10)
+        self.canvas.event_generate("<Shift-Button-1>",x=KEY+1,y=roll.y(39)+5)
+        self.canvas.event_generate("<ButtonRelease-1>",x=KEY+80,y=roll.y(35)+10)
+        self.assertEqual(len(roll.selection),2)
+        roll.set_velocity(73)
+        self.assertEqual([n.velocity for n in roll.notes],[73,73,96])
+        roll.nudge(0,2)
+        self.assertEqual([n.pitch for n in roll.notes],[38,40,42])
+        roll.change_shape((72,66,0))
+        self.assertEqual(roll.track.timbre,(72,66,0))
+        roll.history(False)
+        self.assertEqual(roll.track.timbre,(55,40,22))
 
     def test_tempo_grid_and_recorded_audio(self):
         app = self.app

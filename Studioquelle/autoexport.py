@@ -19,7 +19,7 @@ def timeline(tracks, length, channels, use_gain):
     audio = np.zeros((length, channels), np.float32)
     for t in tracks:
         gain = 10 ** (t.gain / 20) if use_gain else 1
-        for clip in t.clips:
+        for clip in t.takes():
             end = min(length, clip.end)
             if end <= clip.offset:
                 continue
@@ -76,7 +76,7 @@ def export_mix(path, tracks, mixer, cached=None, status=lambda message: None, pr
         write_mix()
         return "Spurmix"
 
-    length = max(t.clips[-1].end for t in musical)
+    length = max(t.sound_end for t in musical)
     song_length = length
     for t in audible:
         if t.role == "Gesang" and not t.dry:

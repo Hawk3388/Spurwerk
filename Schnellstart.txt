@@ -17,7 +17,14 @@ Eigene Basslinie oder Melodie
 3. Klicke auf die Tasten links zum Vorhören. Klicke ins Raster für kurze Töne oder ziehe für längere Töne. Die Tonhöhe steigt nach oben, die Zeit läuft nach rechts. Für einen Akkord setze mehrere Noten übereinander.
 4. Ziehe die Note zum Verschieben oder den rechten Rand für die Länge. Rechtsklick löscht. Umschalt+Klick erweitert die Auswahl. Mit Pfeiltasten verschiebst du die Auswahl, mit Strg+D wiederholst du sie. Strg+C kopiert, Strg+V fügt am Abspielkopf ein. Strg+Z macht den letzten Schritt rückgängig.
 5. Klicke oben in die Taktleiste zum Positionieren oder ziehe dort einen Bereich auf. L schaltet die Wiederholung ein und aus. Die Leertaste startet und stoppt die Wiedergabe. Das Mausrad scrollt durch die Tonhöhen, mit Umschalt durch die Zeit und mit Strg zoomst du.
-6. Über „Alle Spuren“ kehrst du zurück. Klicke in die Notenspur, um weiterzuarbeiten. Speichere als .songstudio, damit du die Noten später ändern kannst. Projekte mit Notenspuren brauchen Spurwerk 0.4.0 oder neuer.
+6. Über „Alle Spuren“ kehrst du zurück. Klicke in die Notenspur, um weiterzuarbeiten. Speichere als .songstudio, damit du die Noten später ändern kannst. Ältere Projekte spielen mit den neuen Klängen. Neu gespeicherte Projekte mit Notenspuren brauchen Spurwerk 0.5.0 oder neuer.
+
+Den Klang gestalten
+Wähle Bass für einen gezupften E-Bass oder Pick-Bass für einen deutlichen Anschlag mit Plektrum. E-Piano und Wurli verwenden Aufnahmen mit vier Anschlagstärken. Gitarre klingt wie eine klassische Nylonsaitengitarre. Pluck kombiniert Saitenaufnahmen mit einem kurzen synthetischen Ton. Fläche eignet sich für lange Akkorde.
+
+Öffne „Formen“. Brillanz verändert die Höhen, Ausklang bestimmt die Dauer nach dem Loslassen der Taste und Raum fügt Stereoreflexionen hinzu. „Standard“ setzt diese drei Regler für die ganze Spur zurück. Der Anschlag gilt für markierte und neu gesetzte Noten. Wähle eine einzelne Note für einen Akzent. Ziehe mit gedrückter Umschalttaste im leeren Raster einen Rahmen um eine ganze Melodie. Mit Umschalt und Pfeil nach oben oder unten verschiebst du sie um eine Oktave.
+
+Die Aufnahmen von Greg Sullivan (SFZ von kinwie, CC BY 3.0), Andrea Biasior und Roberto (FreePats, CC0) findest du mit Quellen und Lizenzangaben unter „Einstellungen → Klänge“.
 
 Die Stimme auf die Musik abstimmen
 Unter „Stimme → Mehr“ findest du „Melodie folgen“, Tonart und Klangregler. Spurwerk erkennt gesungene Töne und zieht sie in Richtung der Töne, die an derselben Stelle im Instrumental oder Keyboard hervortreten. Bei unklarer Begleitung verwendet es die ermittelte Tonart oder die nächstliegenden Halbtöne. Unter „Tonart automatisch“ kannst du die erlaubte Tonart auch selbst wählen.

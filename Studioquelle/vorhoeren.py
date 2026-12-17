@@ -30,7 +30,7 @@ def prepare(tracks):
     solo = any(t.solo for t in musical)
     playing = [t.preview() for t in musical if not t.mute and (not solo or t.solo)]
     guides = [t for t in tracks if t.role == "Melodievorlage" and t.monitor_guide and t.clips and not solo]
-    song_end = max((t.clips[-1].end for t in musical), default=0)
+    song_end = max((t.sound_end for t in musical), default=0)
     length = max(song_end, max((t.clips[-1].end for t in guides), default=0))
     voices = [t for t in playing if t.role == "Gesang" and not t.dry]
     for t in voices:

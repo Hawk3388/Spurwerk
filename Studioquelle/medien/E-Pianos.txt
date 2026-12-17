@@ -1,0 +1,14 @@
+Greg Sullivan's E-Pianos
+Yamaha CP80 Electric Grand Piano v1.3 und Wurlitzer EP200 Electric Piano v1.1
+Aufnahmen von Greg Sullivan, SFZ-Umsetzung und Korrekturen von kinwie
+https://github.com/sfzinstruments/GregSullivan.E-Pianos/tree/8c3e581acda3594b553948ff0222d4f84a698376
+
+Creative Commons Attribution 3.0 Unported (CC BY 3.0)
+https://creativecommons.org/licenses/by/3.0/
+Der Lizenztext steht in E-Pianos.zip unter LICENSE.txt.
+
+Spurwerk enthält eine Auswahl der Originalaufnahmen im FLAC-Format.
+Die Zuordnung für den Bereich C1 bis C7 wurde aus den SFZ-Dateien abgeleitet.
+Jede Zeile in regions.json enthält die obere Anschlagstärke, die obere Taste,
+den Grundton, die Korrektur in Cent, den Pegel in dB und den Dateinamen.
+Bei der Wiedergabe passt Spurwerk Tonhöhe, Pegel, Klangfarbe, Ausklang und Raum an.

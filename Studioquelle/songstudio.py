@@ -433,7 +433,7 @@ class Studio(Arrangement):
         self.tracks = tracks
         tops = [RULER]
         for track in tracks:
-            tops.append(tops[-1]+ROW+(52 if track.channels==2 else 0))
+            tops.append(tops[-1]+ROW+(52 if track.channels==2 and not track.instrument else 0))
         self.row_tops = tuple(tops)
         self.clip_edges = tuple(sorted({edge for t in tracks for clip in t.clips
                                        for edge in (clip.offset,clip.end)}))
@@ -543,14 +543,16 @@ class Studio(Arrangement):
         self.work(calculate, finished, failed)
 
     def playback_buffers(self):
-        if self.roll and not self.region:
+        self.transport.smooth_loop = any(t.instrument for t in self.tracks)
+        if not self.region and (self.roll or self.transport.smooth_loop):
             self.play_end = None
             if self.loop:
-                bar = self.roll.beat*4
-                bars = max(1,math.ceil((len(self.listen_mix)-.5)/bar))
+                bpm = next((t.bpm for t in self.tracks if t.instrument),120)
+                bar = RATE*240/bpm
+                bars = max(1,math.ceil((self.duration()-.5)/bar))
                 self.play_end = round(bars*bar)
         def part(audio):
-            if self.roll and self.play_end and self.play_end>len(audio):
+            if self.play_end and self.play_end>len(audio) and (self.roll or self.loop):
                 return np.pad(audio, ((0,self.play_end-len(audio)),(0,0)))
             return audio[:self.play_end]
         return part(self.listen_mix), part(self.original) if self.original is not None else None
@@ -737,7 +739,7 @@ class Studio(Arrangement):
                                    style=self.play_btn.cget("style") if self.loop else self.loop_style)
         if self.transport.mode=="play":
             self.transport.loop_start = round(self.transport.record_start*self.transport.rate/RATE) if self.loop else None
-            if self.roll:
+            if self.roll or any(t.instrument for t in self.tracks):
                 self.transport.set_audio(*self.playback_buffers())
         self.info("Loop aktiv · Die Auswahl oder der Abschnitt ab dem Startpunkt wiederholt sich." if self.loop else "Loop aus.")
 
@@ -922,7 +924,7 @@ class Studio(Arrangement):
         c.create_line(left,0,left,height,fill=EDGE)
         for i,t in enumerate(self.tracks):
             y,bottom=self.row_tops[i:i+2]
-            color="#b9a2ff" if t.instrument=="Bass" else COLORS[t.role]
+            color="#b9a2ff" if t.instrument in ("Bass","Pick-Bass") else COLORS[t.role]
             selected=i in self.selected_rows()
             row="#27334a" if selected else SUB
             c.create_rectangle(0,y+1,left-1,bottom-1,fill=row,outline="")
@@ -933,7 +935,7 @@ class Studio(Arrangement):
             kind = "Mono" if t.channels==1 else "Stereo"
             caption = f"{t.instrument} · {t.bpm} BPM" if t.instrument else f"{t.role} · {kind}"
             c.create_text(13,y+43,text=caption,fill=color,anchor="w",font=("Segoe UI",9))
-            if t.channels==2:
+            if t.channels==2 and not t.instrument:
                 caption="Referenz" if t.role=="Melodievorlage" else f"{t.gain:+.1f} dB"
                 c.create_text(14,y+104,text=caption,fill=SOFT,anchor="w",font=("Segoe UI",9))
             if not t.clips and not t.instrument and width-left>325:
@@ -942,7 +944,7 @@ class Studio(Arrangement):
             wave_top=y+HEADER_BOTTOM
             c.create_rectangle(left,y+CLIP_INSET,width,wave_top,fill=SUB,outline="")
             band=(bottom-CLIP_INSET-wave_top)/t.channels
-            for ch in range(t.channels):
+            for ch in range(0 if t.instrument else t.channels):
                 mid=wave_top+band*(ch+.5)
                 c.create_line(left+1,mid,width,mid,fill=GRID)
                 if t.channels==2:

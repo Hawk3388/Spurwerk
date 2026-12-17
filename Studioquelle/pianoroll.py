@@ -8,7 +8,7 @@ import numpy as np
 import sounddevice as sd
 
 from arrangement import timestamp
-from instrumente import HIGH, LOW, Note, SOUNDS, name, retime, tone
+from instrumente import DEFAULT_TIMBRE, HIGH, LOW, Note, SOUNDS, name, retime, synthesize
 from mischpult import RATE
 from oberflaeche import BG, PAPER, INK, SOFT, DARK, LIGHT, ACCENT, SUB, FIELD, button, label, rule
 from transport import audio_rate, output_audio
@@ -16,6 +16,7 @@ from transport import audio_rate, output_audio
 KEY, RULER, ROW = 90, 38, 22
 BLACK = {1, 3, 6, 8, 10}
 GRIDS = {"1/4": 1, "1/8": 2, "1/16": 4, "1/32": 8, "Triolen": 3}
+TOUCH = {"Sanft":32, "Leise":55, "Normal":96, "Kräftig":124}
 
 
 class PianoRoll(tk.Frame):
@@ -81,7 +82,16 @@ class PianoRoll(tk.Frame):
             w.bind("<<ComboboxSelected>>",lambda _:changed(w.get()))
             return w
 
-        self.sound = choice("Klang",SOUNDS,10,self.set_sound)
+        self.sound = choice("Klang",SOUNDS,9,self.set_sound)
+        self.shape = button(controls,"  Formen",self.toggle_shape,FIELD,INK,icon("sliders","muted"))
+        self.shape.pack(side="left",padx=(0,16))
+        self.shape.configure(padding=(6,3))
+        self.controls = controls
+        self.panel = tk.Frame(self,bg=PAPER,padx=12,pady=8)
+        self.knobs = []
+        for i, caption in enumerate(("Brillanz","Ausklang","Raum","Anschlag")):
+            self.make_slider(i, caption)
+        button(self.panel,"Standard",lambda:self.change_shape(DEFAULT_TIMBRE),FIELD,LIGHT).pack(side="right",padx=5)
         label(controls,"Tempo",9,SOFT).pack(side="left",padx=(0,7))
         self.tempo = tk.Spinbox(controls,from_=30,to=300,width=4,justify="center",relief="flat",
                                 bg=FIELD,fg=INK,buttonbackground=FIELD,insertbackground=ACCENT,
@@ -92,7 +102,7 @@ class PianoRoll(tk.Frame):
         label(controls,"BPM   ·   4/4",9,SOFT).pack(side="left",padx=(6,20))
         self.grid_box = choice("Raster",tuple(GRIDS),7,self.set_grid)
         self.grid_box.set("1/8")
-        self.touch = choice("Anschlag",("Leise","Normal","Kräftig"),7,self.set_velocity)
+        self.touch = choice("Anschlag",tuple(TOUCH),7,self.set_velocity)
         self.touch.set("Normal")
         for text, factor in (("+",1.3),("−",1/1.3)):
             button(controls,text,lambda f=factor:self.zoom(f),FIELD,INK).pack(side="right",padx=2)
@@ -118,6 +128,60 @@ class PianoRoll(tk.Frame):
         for key,dx,dy in (("Left",-1,0),("Right",1,0),("Up",0,1),("Down",0,-1)):
             c.bind("<"+key+">",lambda e,x=dx,y=dy:self.nudge(x,y*(12 if e.state & 1 else 1)))
 
+    def make_slider(self, index, caption):
+        frame = tk.Frame(self.panel,bg=PAPER)
+        frame.pack(side="left",fill="x",expand=True,padx=10)
+        label(frame,caption,9,LIGHT).pack(anchor="w")
+        value = label(frame,"",9,ACCENT,True)
+        value.place(relx=1,y=0,anchor="ne")
+        rail = tk.Canvas(frame,bg=PAPER,width=80,height=20,highlightthickness=0,cursor="hand2")
+        rail.pack(fill="x")
+        lo,hi = (1,127) if index==3 else (0,100)
+
+        def draw(v):
+            rail.delete("all")
+            end = max(12,rail.winfo_width()-8)
+            x = 7+(end-7)*(v-lo)/(hi-lo)
+            rail.create_line(7,10,end,10,fill=FIELD,width=4,capstyle="round")
+            rail.create_line(7,10,x,10,fill=ACCENT,width=4,capstyle="round")
+            rail.create_oval(x-5,5,x+5,15,fill=INK,outline="")
+            value.config(text=str(v))
+
+        def at(e):
+            return round(lo+(hi-lo)*max(0,min(1,(e.x-7)/max(1,rail.winfo_width()-15))))
+
+        def apply(e):
+            if index==3:
+                self.set_velocity(at(e))
+            else:
+                values = list(self.track.timbre)
+                values[index] = at(e)
+                self.change_shape(tuple(values))
+            self.refresh_controls()
+
+        self.knobs.append(draw)
+        rail.bind("<Configure>",lambda _:self.refresh_controls())
+        rail.bind("<Button-1>",lambda e:draw(at(e)))
+        rail.bind("<B1-Motion>",lambda e:draw(at(e)))
+        rail.bind("<ButtonRelease-1>",apply)
+
+    def toggle_shape(self):
+        if self.panel.winfo_manager():
+            self.panel.pack_forget()
+        else:
+            self.panel.pack(after=self.controls,fill="x")
+        self.canvas.focus_set()
+
+    def refresh_controls(self):
+        for draw,v in zip(self.knobs,self.track.timbre+(self.velocity,)):
+            draw(v)
+        self.touch.set(next((s for s,v in TOUCH.items() if v==self.velocity),str(self.velocity)))
+
+    def change_shape(self, timbre):
+        if timbre != self.track.timbre:
+            self.edit(self.notes,timbre=timbre)
+        self.hear(self.centre_pitch())
+
     def sync(self):
         t = self.track
         self.notes = t.notes
@@ -130,10 +194,13 @@ class PianoRoll(tk.Frame):
         self.undo_btn.config(state="normal" if self.undo_count else "disabled")
         self.redo_btn.config(state="normal" if self.redo_count else "disabled")
         self.count.config(text=f"{len(self.notes)} Noten" if len(self.notes)!=1 else "1 Note")
-        self.hint.config(text="Klick setzt Note   ·   Ziehen verschiebt   ·   Rechter Rand ändert Länge   ·   Rechtsklick löscht")
+        self.hint.config(text="Klick setzt Note   ·   Am Rand ziehen für Länge   ·   Umschalt + Ziehen markiert   ·   Rechtsklick löscht")
         if not self.notes:
             self.hint.config(text="Links Töne vorhören   ·   Im Raster Noten zeichnen   ·   Leertaste spielt den Song ab")
         self.selection.intersection_update(self.notes)
+        if len(self.selection)==1:
+            self.velocity = next(iter(self.selection)).velocity
+        self.refresh_controls()
         self.draw()
 
     def leave(self):
@@ -166,8 +233,11 @@ class PianoRoll(tk.Frame):
             if self.preview_device is None:
                 self.preview_device = audio_rate(None,self.app.output_id,1,True)
             rate, channels = self.preview_device
-            data = tone(self.track.instrument,pitch,round(.36*RATE))
-            data = np.column_stack((data,data)) * (self.velocity/100 * 10**(self.track.gain/20))
+            note = Note(0,round(.55*RATE),pitch,self.velocity)
+            data = synthesize(self.track.instrument,(note,),self.track.timbre)
+            if data.shape[1]==1:
+                data = np.repeat(data,2,axis=1)
+            data *= 10**(self.track.gain/20)
             sd.play(output_audio(np.clip(data,-.95,.95),rate,channels),rate,device=self.app.output_id)
             self.previewing = True
         except (sd.PortAudioError, ValueError, OSError) as exc:
@@ -181,14 +251,14 @@ class PianoRoll(tk.Frame):
         self.app.change(tracks, location=location)
         self.canvas.focus_set()
 
-    def edit(self, notes, sound=None):
+    def edit(self, notes, sound=None, timbre=None):
         notes = tuple(sorted(set(notes)))
-        if notes == self.notes and not sound:
+        if notes == self.notes and not sound and timbre is None:
             self.draw()
             return
         tracks = list(self.app.tracks)
         try:
-            tracks[self.index] = self.track.with_notes(notes,sound)
+            tracks[self.index] = self.track.with_notes(notes,sound,timbre)
         except ValueError as exc:
             self.sync()
             self.hint.config(text=str(exc))
@@ -245,13 +315,17 @@ class PianoRoll(tk.Frame):
             self.hint.config(text="Tempo für alle Notenspuren geändert · Aufnahmen bleiben an ihrer Position.")
 
     def set_velocity(self, value):
-        self.velocity = {"Leise":55, "Normal":96, "Kräftig":124}[value]
+        self.velocity = TOUCH.get(value,value)
         if self.selection:
             self.replace_selection({replace(n,velocity=self.velocity) for n in self.selection})
+        self.refresh_controls()
+        self.hear(self.centre_pitch())
         self.canvas.focus_set()
 
     def centre_pitch(self):
-        return self.notes[0].pitch if self.notes else 36 if self.track.instrument=="Bass" else 60
+        if self.selection:
+            return min(self.selection).pitch
+        return self.notes[0].pitch if self.notes else 36 if self.track.instrument in ("Bass","Pick-Bass") else 60
 
     def resize(self, _):
         if self.top is None:
@@ -376,6 +450,11 @@ class PianoRoll(tk.Frame):
             self.hear(pitch)
             return
         n = self.hit(e)
+        if n is None and e.state & 1:
+            self.drag = ("box",e.x,e.y)
+            self.selection.clear()
+            self.draw()
+            return
         if n is None:
             start = self.frame(e.x)
             step = self.beat/self.division
@@ -390,6 +469,8 @@ class PianoRoll(tk.Frame):
                 return
             if n not in self.selection:
                 self.selection = {n}
+            self.velocity = n.velocity
+            self.refresh_controls()
             mode = "resize" if e.x>=self.x(n.end)-min(7,(self.x(n.end)-self.x(n.start))*.4) else "move"
         self.drag = (mode,n,e.x,pitch)
         self.pending = {n} if mode=="new" else self.selection.copy()
@@ -412,6 +493,14 @@ class PianoRoll(tk.Frame):
         if not self.drag:
             return
         mode,n,*rest = self.drag
+        if mode=="box":
+            left,right = sorted((n,max(KEY,e.x)))
+            top,bottom = sorted((rest[0],max(RULER,e.y)))
+            self.selection = {a for a in self.notes if self.x(a.end)>left and self.x(a.start)<right
+                              and self.y(a.pitch)+ROW>top and self.y(a.pitch)<bottom}
+            self.draw()
+            self.canvas.create_rectangle(left,top,right,bottom,outline="#8ecbff",dash=(4,2))
+            return
         if mode=="ruler":
             end = self.frame(max(KEY,e.x),True)
             self.app.region = tuple(sorted((n,end))) if end!=n else None
@@ -437,6 +526,14 @@ class PianoRoll(tk.Frame):
         if not self.drag:
             return
         mode,n = self.drag[:2]
+        if mode=="box":
+            self.move(e)
+            self.drag = None
+            if self.selection:
+                self.velocity = min(self.selection).velocity
+                self.refresh_controls()
+            self.draw()
+            return
         resume = mode=="ruler" and self.drag[2]
         if mode!="ruler" and (abs(e.x-self.drag[2])>3 or self.pitch(e.y)!=self.drag[3]):
             self.move(e)
@@ -558,7 +655,7 @@ class PianoRoll(tk.Frame):
         if self.app.region:
             a,b = self.app.region
             c.create_rectangle(max(KEY,self.x(a)),RULER-5,max(KEY,self.x(b)),RULER,fill=ACCENT,outline="")
-        moving = self.drag and self.drag[0]!="ruler"
+        moving = self.drag and self.drag[0] not in ("ruler","box")
         for n in self.ghosts:
             self.bar(n,width,height,ghost=True)
         for n in self.notes:
@@ -575,13 +672,15 @@ class PianoRoll(tk.Frame):
             return
         c = self.canvas
         color = "#3b4a66" if ghost else "#8ecbff" if selected else ACCENT
-        if not selected and not ghost and self.track.instrument=="Bass":
+        if not selected and not ghost and self.track.instrument in ("Bass","Pick-Bass"):
             color="#b9a2ff"
         c.create_rectangle(a+1,y+2,max(a+3,b-1),y+ROW-2,fill=color,outline=INK if selected else "")
         if b-a>35 and not ghost:
             c.create_text(a+6,y+ROW/2,anchor="w",text=name(n.pitch),font=("Segoe UI",8,"bold"),fill=BG)
         if b-a>15 and not ghost:
             c.create_line(b-5,y+7,b-5,y+ROW-7,fill="#345570")
+            if self.panel.winfo_manager():
+                c.create_line(a+2,y+ROW-3,a+2+(b-a-4)*n.velocity/127,y+ROW-3,fill="#345570",width=2)
 
     def position(self, follow=True):
         app = self.app

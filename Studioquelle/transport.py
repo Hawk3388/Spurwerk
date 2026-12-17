@@ -83,6 +83,7 @@ class Transport:
         self.blend = self.current_blend = 1.
         self.mode = ""
         self.loop_start = None
+        self.smooth_loop = False
         self.finished = threading.Event()
         self.blocks = []
         self.position = self.record_start = 0
@@ -178,6 +179,14 @@ class Transport:
                 else:
                     weight = target
                 chunk[:] = dry + (audio[section]-dry)*weight
+            # A loop can cut a ringing note mid-cycle. Taper the boundary
+            # on the device buffer only, without shifting the next beat.
+            if start is not None and self.smooth_loop:
+                fade = min(round(self.rate*.003), (len(audio)-start)//4)
+                if fade and (self.position<start+fade or self.position+count>len(audio)-fade):
+                    pos = np.arange(self.position,self.position+count)
+                    edge = np.minimum(pos-start,len(audio)-1-pos)
+                    chunk *= (.5-.5*np.cos(np.pi*np.clip(edge/fade,0,1)))[:,None]
             done += count
             self.position += count
             if start is not None and self.position == len(audio):
