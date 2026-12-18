@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="Spurwerk im Browser: Mehrspur-Editor für Aufnahmen, Beats und Noten. Ohne Installation, alles bleibt auf deinem Gerät.">
+<title>Spurwerk Web</title>
+<link rel="icon" href="logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header id="toolbar">
+    <img class="logo" src="logo.svg" alt="" width="30" height="30">
+    <span id="brand">Spurwerk</span>
+    <button type="button" class="menu" id="file-btn" aria-haspopup="menu">Datei<span class="caret">▾</span></button>
+    <button type="button" class="menu" id="edit-btn" aria-haspopup="menu">Bearbeiten<span class="caret">▾</span></button>
+    <div class="divider song"></div>
+    <button type="button" class="icon-btn song" id="back-btn" title="Zum Anfang (Pos1)" aria-label="Zum Anfang"><i data-ic="back"></i></button>
+    <button type="button" class="play song" id="play-btn" title="Abspielen oder Stoppen (Leertaste)" aria-label="Abspielen"><i data-ic="play" data-tone="dark"></i></button>
+    <button type="button" class="record song" id="record-btn" title="Aufnehmen (R)"><i data-ic="record" data-tone="accent"></i><span>Aufnehmen</span></button>
+    <button type="button" class="flat song" id="loop-btn" title="Auswahl wiederholen (L)">Loop</button>
+    <span id="timer" class="song">00:00.000</span><span id="total" class="song">/  00:00.0</span>
+    <div class="divider song"></div>
+    <button type="button" class="btn field song" id="add-btn" aria-haspopup="menu"><i data-ic="plus"></i><span class="long">Spur hinzufügen</span><span class="short">Spur</span><span class="caret">▾</span></button>
+    <button type="button" class="icon-btn song" id="undo-btn" title="Rückgängig (Strg+Z)" aria-label="Rückgängig"><i data-ic="undo"></i></button>
+    <button type="button" class="icon-btn song" id="redo-btn" title="Wiederholen (Strg+Y)" aria-label="Wiederholen"><i data-ic="redo"></i></button>
+    <div class="spacer"></div>
+    <button type="button" class="btn accent song" id="export-btn" title="Als WAV exportieren"><i data-ic="export" data-tone="dark"></i><span>Exportieren</span></button>
+  </header>
+  <main id="main">
+    <section id="stage">
+      <canvas id="board" tabindex="0" aria-label="Spuren"></canvas>
+      <div id="hscroll" hidden><div class="thumb"></div></div>
+      <div id="roll" hidden></div>
+      <div id="welcome" hidden>
+        <canvas id="welcome-wave" width="600" height="130" aria-hidden="true"></canvas>
+        <h1>Dein neuer Song</h1>
+        <div class="start-buttons">
+          <button type="button" class="btn accent big" id="start-open"><i data-ic="open" data-tone="dark"></i><span>Projekt öffnen</span></button>
+          <button type="button" class="btn field big" id="start-beat"><i data-ic="beat"></i><span>Instrumental laden</span></button>
+          <button type="button" class="btn field big" id="start-record"><i data-ic="record" data-tone="accent"></i><span>Aufnehmen</span></button>
+        </div>
+        <button type="button" class="link" id="start-notes"><i data-ic="keys" data-tone="accent"></i><span>Notenspur erstellen</span><span class="caret">▾</span></button>
+        <p class="privacy">Alles bleibt in diesem Browser. Spurwerk Web lädt nichts auf einen Server.<br>Ziehe Audiodateien oder ein .songstudio-Projekt einfach hierher.</p>
+      </div>
+    </section>
+    <aside id="inspector"></aside>
+  </main>
+  <footer id="footer">
+    <span id="status" role="status" aria-live="polite"></span>
+    <div id="view-bar">
+      <span id="range-label"></span>
+      <div id="meter" title="Pegel"><span id="meter-label">AUSGANG</span><canvas id="meter-bar" width="96" height="10"></canvas></div>
+      <button type="button" class="btn field small" id="zoom-out" title="Verkleinern (−)">−</button>
+      <button type="button" class="btn field small" id="zoom-in" title="Vergrößern (+)">+</button>
+      <button type="button" class="btn field small" id="zoom-fit" title="Ganzes Projekt zeigen (Strg+F)">Gesamt</button>
+    </div>
+  </footer>
+</div>
+<div id="drop" hidden><div>Zum Laden loslassen</div></div>
+<noscript><p class="noscript">Spurwerk Web braucht JavaScript.</p></noscript>
+<script src="js/model.js"></script>
+<script src="js/files.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/synth.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/store.js"></script>
+<script src="js/board.js"></script>
+<script src="js/roll.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

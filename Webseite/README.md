@@ -1,0 +1,53 @@
+# Spurwerk Web
+
+Spurwerk im Browser, ohne Installation. Die Oberfläche entspricht der Desktop-App: oben eine Leiste mit **Datei**, **Bearbeiten**, Transport und **Spur hinzufügen**, in der Mitte die Spuren, rechts die Einstellungen der gewählten Spur.
+
+**Alles bleibt auf dem eigenen Gerät.** Audiodateien und Aufnahmen werden im Browser verarbeitet und nur dort gespeichert (IndexedDB). Die Seite schickt nichts an einen Server. Nach dem Schließen und erneuten Öffnen ist der letzte Song wieder da. Mit **Datei → Projekt speichern** lädst du ihn als `.songstudio` herunter.
+
+## Was geht
+
+- Audiodateien laden: WAV, MP3, FLAC, OGG und alles, was der Browser abspielen kann. Du kannst Dateien auch einfach ins Fenster ziehen.
+- Mikrofon oder Keyboard aufnehmen. **Aufnehmen** legt eine neue Spur an und zeigt die Aufnahme live.
+- Schneiden wie in der Desktop-App: Bereich markieren, Strg+C, an die Zielstelle klicken, Strg+V. Dazu Ausschneiden, Teilen (Strg+I), Duplizieren (Strg+D), Löschen mit und ohne Lücke, Clips verschieben, Rückgängig.
+- Bass- und Melodiespuren in der Piano-Roll mit allen neun Klängen der Desktop-App.
+- Lautstärke, Stumm, Solo, Loop und Zoom.
+- Export als WAV (24 Bit). Die Melodievorlage kommt nicht in den Export.
+- `.songstudio`-Projekte öffnen und speichern, in beide Richtungen mit der Desktop-App. Desktop-Einstellungen wie Auto-Tune-Stärke, Hall oder Chor bleiben beim Speichern im Web erhalten.
+
+## Was nur die Desktop-App kann
+
+Auto-Tune, Hall und Chor, Automix, Pegelanpassung des Gesangs, MP3-Export und Audacity-Import. E-Piano, Wurli, Gitarre, E-Bass und Pick-Bass klingen im Browser ähnlich, sind aber nachgebaut statt aufgenommen.
+
+## Starten
+
+Doppelklick auf `index.html` genügt. Zum Testen über einen lokalen Server:
+
+```powershell
+.\.venv\Scripts\python.exe -m http.server 8765 --directory Webseite
+```
+
+Danach `http://localhost:8765` öffnen. Für andere Geräte muss der Ordner über **https** erreichbar sein, sonst erlaubt der Browser kein Mikrofon. Jeder statische Hoster reicht, zum Beispiel GitHub Pages. Einen Build-Schritt gibt es nicht.
+
+Getestet mit Microsoft Edge (Chromium). Chrome sollte sich gleich verhalten, Firefox und Safari sind ungetestet.
+
+## Aufbau
+
+| Datei | Inhalt |
+| --- | --- |
+| `js/model.js` | Spuren, Clips, Noten und alle Schnittoperationen (wie `Studioquelle/schnitt.py`) |
+| `js/files.js` | WAV, ZIP und das `.songstudio`-Format |
+| `js/engine.js` | Wiedergabe, Aufnahme und Export mit der Web-Audio-API |
+| `js/synth.js` | Klänge der Notenspuren |
+| `js/store.js` | Sitzung im Browser (IndexedDB) |
+| `js/board.js` | Spuransicht |
+| `js/roll.js` | Piano-Roll |
+| `js/app.js` | Menüs, Befehle, Tastenkürzel, Dialoge |
+
+## Tests
+
+```powershell
+node --test Webseite/tests/model.test.js
+.\.venv\Scripts\python.exe Webseite/tests/austausch.py
+```
+
+Der zweite Test speichert ein Projekt mit der Desktop-App, öffnet es mit dem Web-Code, speichert es dort und lädt es wieder in der Desktop-App.

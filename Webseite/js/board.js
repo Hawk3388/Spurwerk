@@ -1,0 +1,667 @@
+"use strict";
+// Spuransicht: Spurköpfe links, Clips und Noten rechts, Zeitleiste oben. Gezeichnet wie in arrangement.py.
+(function (root) {
+  const M = root.SW.model;
+  const RATE = M.RATE;
+  const LEFT = 182, RULER = 32, HEADER = 21, SNAP = 8;
+  const C = {
+    BG: "#10131c", PAPER: "#191e2b", INK: "#f0f4fc", SOFT: "#a4b1ca", GRID: "#232b3e", LIGHT: "#d4dff2",
+    ACCENT: "#62e2c2", SUB: "#161b28", FIELD: "#293247", EDGE: "#30394e",
+  };
+  const COLORS = { Beat: "#78bbff", Gesang: "#ffad88", Keyboard: "#61dfc1", Melodievorlage: "#b9a2ff" };
+  const FILLS = { Beat: "#19344f", Gesang: "#432f31", Keyboard: "#153c3b", Melodievorlage: "#322a4d" };
+  const ROLE_ICON = { Beat: "beat", Gesang: "mic", Keyboard: "keys", Melodievorlage: "guide" };
+  const FONT = '"Segoe UI", system-ui, -apple-system, sans-serif';
+  const MONO = '"Cascadia Mono", Consolas, "SF Mono", monospace';
+
+  function clock(frame) {
+    const s = Math.max(0, frame) / RATE;
+    const m = Math.floor(s / 60);
+    return String(m).padStart(2, "0") + ":" + (s - m * 60).toFixed(1).padStart(4, "0");
+  }
+
+  function stamp(frame) {
+    const s = Math.max(0, frame) / RATE;
+    const m = Math.floor(s / 60);
+    return String(m).padStart(2, "0") + ":" + (s - m * 60).toFixed(3).padStart(6, "0");
+  }
+
+  class Board {
+    constructor(app, canvas, scrollbar) {
+      this.app = app;
+      this.canvas = canvas;
+      this.ctx = canvas.getContext("2d");
+      this.scrollbar = scrollbar;
+      this.thumb = scrollbar.firstElementChild;
+      this.scrollY = 0;
+      this.drag = null;
+      this.hover = null;
+      this.atlas = new Image();
+      this.atlas.src = "symbole.png";
+      this.atlas.onload = () => this.draw();
+      canvas.addEventListener("pointerdown", e => this.down(e));
+      canvas.addEventListener("pointermove", e => this.move(e));
+      canvas.addEventListener("pointerup", e => this.up(e));
+      canvas.addEventListener("pointercancel", e => this.up(e));
+      canvas.addEventListener("dblclick", e => this.double(e));
+      canvas.addEventListener("contextmenu", e => this.context(e));
+      canvas.addEventListener("wheel", e => this.wheel(e), { passive: false });
+      canvas.addEventListener("pointerleave", () => { this.hover = null; this.canvas.style.cursor = ""; });
+      let thumbDrag = null;
+      this.thumb.addEventListener("pointerdown", e => {
+        thumbDrag = { x: e.clientX, start: app.viewStart };
+        this.thumb.setPointerCapture(e.pointerId);
+        e.stopPropagation();
+      });
+      this.thumb.addEventListener("pointermove", e => {
+        if (!thumbDrag) return;
+        const extent = this.extent();
+        const px = this.scrollbar.clientWidth;
+        app.viewStart = Math.max(0, Math.min(extent - this.span(), thumbDrag.start + (e.clientX - thumbDrag.x) / px * extent));
+        this.draw();
+      });
+      this.thumb.addEventListener("pointerup", () => { thumbDrag = null; });
+      scrollbar.addEventListener("pointerdown", e => {
+        if (e.target !== scrollbar) return;
+        const r = scrollbar.getBoundingClientRect();
+        const extent = this.extent();
+        app.viewStart = Math.max(0, Math.min(extent - this.span(), (e.clientX - r.left) / r.width * extent - this.span() / 2));
+        this.draw();
+      });
+    }
+
+    // ---------- Geometry ----------
+    width() { return this.canvas.clientWidth; }
+    height() { return this.canvas.clientHeight; }
+    span() { return Math.max(1, (this.width() - LEFT) / this.app.scale); }
+    extent() { return Math.max(this.app.duration() * 1.05 + RATE * 2, this.app.viewStart + this.span()); }
+    x(frame) { return LEFT + (frame - this.app.viewStart) * this.app.scale; }
+    frame(x) { return Math.max(0, Math.round(this.app.viewStart + (x - LEFT) / this.app.scale)); }
+
+    rowHeight(t) { return t.channels === 2 && !t.instrument ? 148 : 96; }
+
+    tops() {
+      const tops = [RULER - this.scrollY];
+      for (const t of this.app.tracks) tops.push(tops[tops.length - 1] + this.rowHeight(t));
+      return tops;
+    }
+
+    rowAt(y) {
+      const tops = this.tops();
+      if (y < RULER) return -2;
+      for (let i = 0; i + 1 < tops.length; i++) if (y >= tops[i] && y < tops[i + 1]) return i;
+      return -1;
+    }
+
+    contentHeight() {
+      return this.app.tracks.reduce((h, t) => h + this.rowHeight(t), 0) + 120;
+    }
+
+    clampScroll() {
+      this.scrollY = Math.max(0, Math.min(this.scrollY, this.contentHeight() - (this.height() - RULER)));
+    }
+
+    reveal(row) {
+      const tops = this.tops();
+      if (row < 0 || row >= this.app.tracks.length) return;
+      const top = tops[row] + this.scrollY, bottom = tops[row + 1] + this.scrollY;
+      if (bottom > this.scrollY + this.height()) this.scrollY = bottom - this.height() + 4;
+      else if (top < this.scrollY + RULER) this.scrollY = top - RULER;
+      this.clampScroll();
+    }
+
+    snapFrame(frame, extra = []) {
+      if (!this.app.snap) return frame;
+      let best = frame, dist = SNAP / this.app.scale;
+      for (const e of M.edges(this.app.tracks).concat(extra)) {
+        if (Math.abs(e - frame) < dist) { dist = Math.abs(e - frame); best = e; }
+      }
+      this.snapLine = best !== frame ? best : null;
+      return best;
+    }
+
+    // ---------- Drawing ----------
+    resize() {
+      const ratio = root.devicePixelRatio || 1;
+      const w = this.canvas.clientWidth, h = this.canvas.clientHeight;
+      if (this.canvas.width !== Math.round(w * ratio) || this.canvas.height !== Math.round(h * ratio)) {
+        this.canvas.width = Math.round(w * ratio);
+        this.canvas.height = Math.round(h * ratio);
+      }
+      this.ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    }
+
+    request() {
+      if (this.pending) return;
+      this.pending = requestAnimationFrame(() => { this.pending = 0; this.draw(); });
+    }
+
+    icon(name, tone, x, y) {
+      if (!this.atlas.complete || !this.atlas.naturalWidth) return;
+      const i = root.SW.ui.SYMBOLS.indexOf(name), row = ["light", "muted", "dark", "accent", "disabled"].indexOf(tone);
+      this.ctx.drawImage(this.atlas, i * 20, row * 20, 20, 20, x - 10, y - 10, 20, 20);
+    }
+
+    text(s, x, y, color, size = 10, weight = "normal", align = "left", font = FONT) {
+      const c = this.ctx;
+      c.fillStyle = color;
+      c.font = `${weight} ${Math.round(size * 1.333)}px ${font}`;
+      c.textAlign = align;
+      c.textBaseline = "middle";
+      c.fillText(s, x, y);
+    }
+
+    rect(x, y, w, h, color) {
+      this.ctx.fillStyle = color;
+      this.ctx.fillRect(x, y, w, h);
+    }
+
+    line(x1, y1, x2, y2, color) {
+      const c = this.ctx;
+      c.strokeStyle = color;
+      c.lineWidth = 1;
+      c.beginPath();
+      c.moveTo(Math.round(x1) + .5, Math.round(y1) + .5);
+      c.lineTo(Math.round(x2) + .5, Math.round(y2) + .5);
+      c.stroke();
+    }
+
+    draw() {
+      const app = this.app;
+      this.resize();
+      const c = this.ctx, width = this.width(), height = this.height();
+      c.clearRect(0, 0, width, height);
+      if (!app.tracks.length) { this.scrollbar.hidden = true; return; }
+      this.clampScroll();
+      const tops = this.tops();
+      this.rect(0, 0, width, height, C.BG);
+      this.rect(0, RULER, LEFT, height, C.SUB);
+      // Tracks first, the ruler stays on top when scrolling.
+      const selectedRows = app.selectedRows();
+      app.tracks.forEach((t, i) => {
+        const y = tops[i], bottom = tops[i + 1];
+        if (bottom < RULER || y > height) return;
+        this.drawTrack(t, i, y, bottom, selectedRows.includes(i));
+      });
+      for (const y of tops) if (y >= RULER) this.line(0, y, width, y, "#2a3038");
+      this.drawRegion(tops);
+      this.drawRuler(width, height);
+      this.line(LEFT, 0, LEFT, height, C.EDGE);
+      this.drawCursor(height);
+      this.updateScrollbar();
+    }
+
+    drawRuler(width, height) {
+      const app = this.app, c = this.ctx;
+      this.rect(0, 0, width, RULER, "#1c2332");
+      this.text("SPUREN", 16, RULER / 2, C.SOFT, 9);
+      this.text(String(app.tracks.length).padStart(2, "0"), 80, RULER / 2, C.SOFT, 9);
+      const target = 90 / app.scale;
+      const decade = Math.pow(10, Math.floor(Math.log10(target / RATE)));
+      const spacing = [1, 2, 5, 10].map(s => s * decade * RATE).find(s => s >= target) || 10 * decade * RATE;
+      c.save();
+      c.beginPath();
+      c.rect(LEFT, 0, width - LEFT, height);
+      c.clip();
+      const first = Math.ceil(app.viewStart / spacing), last = Math.floor((app.viewStart + this.span()) / spacing);
+      for (let index = first; index <= last; index++) {
+        const frame = Math.round(index * spacing), x = this.x(frame);
+        this.line(x, RULER - 6, x, height, C.GRID);
+        this.text(spacing < RATE ? stamp(frame) : clock(frame), x + 4, RULER / 2, C.SOFT, 8, "normal", "left", MONO);
+        const gx = x + spacing * app.scale / 2;
+        this.line(gx, RULER - 4, gx, RULER, C.SOFT);
+      }
+      c.restore();
+    }
+
+    drawTrack(t, i, y, bottom, selected) {
+      const app = this.app, width = this.width();
+      const recording = app.recordRow === i;
+      let color = recording ? "#f37873" : t.instrument && M.BASSES.includes(t.instrument) ? "#b9a2ff" : COLORS[t.role];
+      this.rect(0, y + 1, LEFT - 1, bottom - y - 2, recording ? "#482934" : selected ? "#27334a" : C.SUB);
+      this.rect(0, y + 1, selected ? 4 : 2, bottom - y - 2, color);
+      this.icon(t.instrument ? "keys" : ROLE_ICON[t.role], selected ? "light" : "muted", 22, y + 21);
+      const name = t.name.length < 18 ? t.name : t.name.slice(0, 14) + "…";
+      this.text(name, 40, y + 21, C.INK, 10, "bold");
+      const kind = t.channels === 2 ? "Stereo" : "Mono";
+      const caption = recording ? "●  Nimmt auf" : t.instrument ? `${t.instrument} · ${t.bpm} BPM` : `${t.role} · ${kind}`;
+      this.text(caption, 13, y + 43, color, 9);
+      if (t.channels === 2 && !t.instrument) this.text(`${t.gain >= 0 ? "+" : ""}${t.gain.toFixed(1)} dB`, 14, y + 104, C.SOFT, 9);
+      const buttons = [[12, "Stumm", t.mute], [77, "Solo", t.solo]];
+      for (const [x, label, on] of buttons) {
+        this.rect(x, y + 58, 54, 19, on ? color : C.FIELD);
+        this.ctx.strokeStyle = on ? color : "#3c4861";
+        this.ctx.strokeRect(x + .5, y + 58.5, 53, 18);
+        this.text(label, x + 27, y + 67.5, on ? C.BG : C.LIGHT, 8, "normal", "center");
+      }
+      const c = this.ctx;
+      c.save();
+      c.beginPath();
+      c.rect(LEFT + 1, y, width - LEFT, bottom - y);
+      c.clip();
+      const waveTop = y + HEADER;
+      this.rect(LEFT, y + 1, width, HEADER - 1, C.SUB);
+      if (!t.instrument) {
+        const band = (bottom - 1 - waveTop) / t.channels;
+        for (let ch = 0; ch < t.channels; ch++) {
+          const mid = waveTop + band * (ch + .5);
+          this.line(LEFT + 1, mid, width, mid, C.GRID);
+        }
+      }
+      if (t.instrument) this.drawNotes(t, y, bottom, color);
+      else t.clips.forEach((clip, k) => this.drawClip(clip, t, y, bottom - 1, selected, app.selectedClip && app.selectedClip[0] === i && app.selectedClip[1] === k));
+      if (recording && app.recordPreview) this.drawRecording(t, y, bottom);
+      if (!t.clips.length && !t.instrument && !recording && width - LEFT > 325) {
+        this.text("Zum Aufnehmen Startpunkt anklicken und R drücken", LEFT + 15, (y + bottom) / 2, C.SOFT, 10);
+      }
+      c.restore();
+      if (t.channels === 2 && !t.instrument) {
+        const band = (bottom - 1 - waveTop) / 2;
+        this.text("L", LEFT - 8, waveTop + band * .5, C.SOFT, 9, "normal", "right");
+        this.text("R", LEFT - 8, waveTop + band * 1.5, C.SOFT, 9, "normal", "right");
+      }
+    }
+
+    drawNotes(t, y, bottom, color) {
+      if (t.mute) color = "#858d96";
+      const caption = t.notes.length ? "Noten bearbeiten" : "Noten einzeichnen";
+      this.text(caption + "  ›", LEFT + 12, y + 11, color, 9, "bold");
+      if (!t.notes.length) {
+        this.text("Doppelklick öffnet die Piano-Roll", LEFT + 15, (y + HEADER + bottom) / 2, C.SOFT, 10);
+        return;
+      }
+      let low = Infinity, high = -Infinity;
+      for (const n of t.notes) { low = Math.min(low, n[2]); high = Math.max(high, n[2]); }
+      const centre = (y + HEADER + bottom) / 2;
+      const scale = (bottom - y - HEADER - 16) / Math.max(12, high - low);
+      const view0 = this.app.viewStart, view1 = view0 + this.span();
+      this.ctx.fillStyle = color;
+      for (const n of t.notes) {
+        if (n[1] < view0 || n[0] > view1) continue;
+        const a = Math.max(LEFT, this.x(n[0])), b = Math.min(this.width(), this.x(n[1]));
+        const mid = centre + ((low + high) / 2 - n[2]) * scale;
+        this.ctx.fillRect(a, mid - 2, Math.max(2, b - a - 1), 4);
+      }
+    }
+
+    drawClip(clip, t, y, bottom, selected, focused) {
+      const app = this.app;
+      const start = Math.max(clip.offset, app.viewStart);
+      const end = Math.min(M.clipEnd(clip), app.viewStart + this.span() + 1);
+      if (end <= start) return;
+      const a = this.x(start), b = this.x(end);
+      const color = t.mute ? "#858d96" : COLORS[t.role];
+      const fill = t.mute ? "#30353b" : FILLS[t.role];
+      this.rect(a, y + 1, Math.max(1, b - a - 1), bottom - y - 1, fill);
+      this.rect(a, y + 1, Math.max(1, b - a - 1), HEADER - 1, focused ? (t.role === "Gesang" ? "#664139" : C.FIELD) : fill);
+      this.line(a, y + 1, b - 1, y + 1, color);
+      if (b - a > 24) this.line(a, y + 1, a, bottom, focused ? color : C.EDGE);
+      if (b - a > 35) {
+        const label = clip.name || t.name;
+        this.text(label.slice(0, Math.max(1, Math.floor((b - a - 12) / 7))), a + 6, y + 11, C.LIGHT, 8, "bold");
+      }
+      const asset = app.assets.get(clip.asset);
+      if (!asset) return;
+      const waveTop = y + HEADER, band = (bottom - waveTop) / t.channels;
+      const source = clip.start + start - clip.offset, length = end - start;
+      const n = Math.max(1, Math.min(length, Math.ceil(b - a)));
+      const per = length / n;
+      const c = this.ctx;
+      if (t.channels === 2) this.line(a, waveTop + band, b, waveTop + band, C.EDGE);
+      c.fillStyle = color;
+      c.strokeStyle = color;
+      for (let ch = 0; ch < t.channels; ch++) {
+        const data = asset.channels[Math.min(ch, asset.channels.length - 1)];
+        const peaks = asset.peaks[Math.min(ch, asset.peaks.length - 1)];
+        const mid = waveTop + (ch + .5) * band, half = band / 2 - 1;
+        if (per < 1.5) {
+          // At sample zoom show the signed waveform.
+          c.beginPath();
+          for (let i = 0; i < length; i++) {
+            const px = a + i * app.scale, v = Math.max(-1, Math.min(1, data[source + i] || 0));
+            if (i) c.lineTo(px, mid - v * half); else c.moveTo(px, mid - v * half);
+          }
+          c.stroke();
+          continue;
+        }
+        const heights = new Float32Array(n);
+        for (let k = 0; k < n; k++) {
+          const lo = Math.floor(source + k * per), hi = Math.max(lo + 1, Math.floor(source + (k + 1) * per));
+          let max = 0;
+          if (per >= 1024) {
+            for (let p = Math.floor(lo / 512); p <= Math.floor((hi - 1) / 512); p++) if (peaks[p] > max) max = peaks[p];
+          } else {
+            for (let s = lo; s < hi; s++) { const v = data[s] < 0 ? -data[s] : data[s]; if (v > max) max = v; }
+          }
+          heights[k] = Math.min(1, Math.pow(max, .54)) * half;
+        }
+        c.beginPath();
+        const step = (b - a) / n;
+        c.moveTo(a, mid - heights[0]);
+        for (let k = 1; k < n; k++) c.lineTo(a + k * step, mid - heights[k]);
+        for (let k = n - 1; k >= 0; k--) c.lineTo(a + k * step, mid + heights[k]);
+        c.closePath();
+        c.fill();
+        this.line(a, mid, b, mid, color);
+      }
+    }
+
+    drawRecording(t, y, bottom) {
+      const preview = this.app.recordPreview;
+      if (!preview.points.length) return;
+      const a = Math.max(LEFT, this.x(preview.start));
+      const endFrame = preview.points[preview.points.length - 1][0];
+      const b = Math.min(this.width(), this.x(endFrame));
+      if (b <= a) return;
+      const top = y + HEADER, band = (bottom - 1 - top) / t.channels;
+      this.rect(a, top, b - a, bottom - 1 - top, "#482e33");
+      const c = this.ctx;
+      c.fillStyle = "#ff9b91";
+      const stride = Math.max(1, Math.ceil(preview.points.length / Math.max(1, b - a)));
+      for (let ch = 0; ch < t.channels; ch++) {
+        const mid = top + (ch + .5) * band, half = band / 2 - 1;
+        for (let i = 0; i < preview.points.length; i += stride) {
+          const [frame, levels] = preview.points[i];
+          const x = this.x(frame);
+          if (x < a - 2 || x > b) continue;
+          const h = Math.min(1, Math.pow(levels[Math.min(ch, levels.length - 1)], .54)) * half;
+          c.fillRect(x, mid - h, Math.max(1, stride * preview.block * this.app.scale), h * 2 || 1);
+        }
+      }
+    }
+
+    drawRegion(tops) {
+      const app = this.app;
+      if (app.region) {
+        const [lo, hi] = app.region;
+        const a = Math.max(LEFT, this.x(lo)), b = Math.min(this.width(), this.x(hi));
+        if (b > a) {
+          for (const i of app.selectedRows()) {
+            const y = Math.max(RULER, tops[i] + 1), bottom = tops[i + 1] - 1;
+            if (bottom > y) this.rect(a, y, b - a, bottom - y, "rgba(120, 187, 255, 0.22)");
+          }
+          this.rect(a, 0, b - a, RULER, "rgba(98, 226, 194, 0.18)");
+          this.line(a, RULER, a, this.height(), "rgba(120, 187, 255, 0.6)");
+          this.line(b, RULER, b, this.height(), "rgba(120, 187, 255, 0.6)");
+        }
+      }
+      if (this.snapLine != null && this.drag) {
+        const x = this.x(this.snapLine);
+        this.line(x, RULER, x, this.height(), C.ACCENT);
+      }
+    }
+
+    drawCursor(height) {
+      const app = this.app;
+      const frame = app.playhead();
+      const x = this.x(frame);
+      if (x < LEFT || x > this.width()) return;
+      this.line(x, RULER, x, height, app.engine.mode ? "#f6f8fc" : C.ACCENT);
+      const c = this.ctx;
+      c.fillStyle = C.ACCENT;
+      c.beginPath();
+      c.moveTo(x - 5, RULER - 9);
+      c.lineTo(x + 6, RULER - 9);
+      c.lineTo(x + .5, RULER - 2);
+      c.closePath();
+      c.fill();
+    }
+
+    updateScrollbar() {
+      const extent = this.extent(), span = this.span();
+      const show = extent > span * 1.01;
+      this.scrollbar.hidden = !show;
+      if (!show) return;
+      const w = this.scrollbar.clientWidth;
+      this.thumb.style.width = Math.max(30, span / extent * w) + "px";
+      this.thumb.style.left = (this.app.viewStart / extent * w) + "px";
+    }
+
+    // ---------- Mouse ----------
+    point(e) {
+      const r = this.canvas.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    }
+
+    hit(x, y) {
+      const app = this.app, row = this.rowAt(y);
+      if (row === -2) return { kind: "ruler" };
+      if (row === -1) return { kind: "empty" };
+      const top = this.tops()[row];
+      const t = app.tracks[row];
+      if (x < LEFT) {
+        for (const [bx, what] of [[12, "mute"], [77, "solo"]]) {
+          if (x >= bx && x <= bx + 54 && y >= top + 58 && y <= top + 77) return { kind: what, row };
+        }
+        if (y < top + 32 && x > 32) return { kind: "name", row };
+        return { kind: "header", row };
+      }
+      if (y < top + HEADER) {
+        if (t.instrument) return { kind: "noteStrip", row };
+        const frame = this.frame(x);
+        const k = t.clips.findIndex(c => c.offset <= frame && frame < M.clipEnd(c));
+        if (k >= 0) return { kind: "clipTitle", row, clip: k };
+      }
+      return { kind: "lane", row };
+    }
+
+    down(e) {
+      const app = this.app;
+      if (!app.editable() || (e.button !== 0)) return;
+      this.canvas.focus();
+      const { x, y } = this.point(e);
+      const hit = this.hit(x, y);
+      this.canvas.setPointerCapture(e.pointerId);
+      const frame = this.frame(x);
+      if (hit.kind === "mute" || hit.kind === "solo") {
+        app.toggleFlag(hit.row, hit.kind);
+        return;
+      }
+      app.stopPlayback();
+      if (hit.kind === "noteStrip") {
+        app.select(hit.row);
+        app.openRoll(hit.row);
+        return;
+      }
+      if (hit.kind === "ruler") {
+        const at = this.snapFrame(frame);
+        app.setCursor(at);
+        this.drag = { kind: "range", anchor: at, rows: app.selectedRows().length ? app.selectedRows() : app.tracks.map((_, i) => i), ruler: true };
+        return;
+      }
+      if (hit.kind === "empty") {
+        app.selected = -1; app.rows = []; app.region = null; app.selectedClip = null;
+        app.setCursor(this.snapFrame(frame));
+        app.inspector();
+        return;
+      }
+      if (hit.kind === "header" || hit.kind === "name") {
+        const t = app.tracks[hit.row];
+        app.selected = hit.row; app.rows = [hit.row]; app.selectedClip = null;
+        const end = M.trackEnd(t);
+        app.region = end ? [M.trackStart(t), end] : null;
+        this.drag = { kind: "track", row: hit.row, x, original: t, moved: false, before: app.tracks };
+        app.inspector();
+        this.draw();
+        return;
+      }
+      if (hit.kind === "clipTitle") {
+        const t = app.tracks[hit.row], clip = t.clips[hit.clip];
+        app.selected = hit.row; app.rows = [hit.row];
+        app.region = [clip.offset, M.clipEnd(clip)];
+        app.selectedClip = [hit.row, hit.clip];
+        this.drag = { kind: "clip", row: hit.row, clip: hit.clip, x, original: t, offset: clip.offset, moved: false, before: app.tracks };
+        app.inspector();
+        this.draw();
+        return;
+      }
+      // Lane: set the playhead, shift extends, dragging marks a range.
+      if (e.shiftKey && app.region && app.selectedRows().includes(hit.row)) {
+        const [lo, hi] = app.region;
+        const near = Math.abs(frame - lo) < Math.abs(frame - hi) ? "lo" : "hi";
+        const at = this.snapFrame(frame);
+        app.region = near === "lo" ? [Math.min(at, hi), hi] : [lo, Math.max(lo, at)];
+        this.draw();
+        return;
+      }
+      const at = this.snapFrame(frame);
+      app.selected = hit.row; app.rows = [hit.row]; app.region = null; app.selectedClip = null;
+      app.setCursor(at);
+      this.drag = { kind: "range", anchor: at, startRow: hit.row };
+      app.inspector();
+    }
+
+    move(e) {
+      const app = this.app;
+      const { x, y } = this.point(e);
+      if (!this.drag) {
+        const hit = this.hit(x, y);
+        this.canvas.style.cursor = hit.kind === "clipTitle" || hit.kind === "header" || hit.kind === "name" ? "grab" :
+          hit.kind === "noteStrip" || hit.kind === "mute" || hit.kind === "solo" ? "pointer" : hit.kind === "lane" || hit.kind === "ruler" ? "text" : "";
+        return;
+      }
+      const d = this.drag;
+      if (d.kind === "range") {
+        const at = this.snapFrame(this.frame(Math.max(LEFT, x)));
+        if (Math.abs(at - d.anchor) * app.scale < 3 && !d.started) return;
+        d.started = true;
+        if (!d.ruler) {
+          const row = this.rowAt(y);
+          const last = row === -1 ? app.tracks.length - 1 : row === -2 ? 0 : row;
+          const lo = Math.min(d.startRow, last), hi = Math.max(d.startRow, last);
+          app.rows = [];
+          for (let i = lo; i <= hi; i++) app.rows.push(i);
+        } else {
+          app.rows = d.rows;
+          if (app.selected < 0 && d.rows.length) app.selected = d.rows[0];
+        }
+        app.region = [Math.min(d.anchor, at), Math.max(d.anchor, at)];
+        app.cursor = Math.min(d.anchor, at);
+        app.updateRangeLabel();
+        this.edgeScroll(x);
+        this.draw();
+      } else if (d.kind === "clip") {
+        if (Math.abs(x - d.x) < 3 && !d.moved) return;
+        d.moved = true;
+        this.canvas.style.cursor = "grabbing";
+        const clip = d.original.clips[d.clip];
+        const length = clip.stop - clip.start;
+        let offset = d.offset + (x - d.x) / app.scale;
+        const snapped = this.snapFrame(offset, []);
+        if (snapped !== offset) offset = snapped;
+        else {
+          const endSnap = this.snapFrame(offset + length);
+          if (endSnap !== offset + length) offset = endSnap - length;
+        }
+        const moved = M.moveClip(d.original, d.clip, offset);
+        app.tracks = app.tracks.map((t, i) => (i === d.row ? moved : t));
+        const c = moved.clips[d.clip];
+        app.region = [c.offset, M.clipEnd(c)];
+        this.draw();
+      } else if (d.kind === "track") {
+        if (Math.abs(x - d.x) < 4 && !d.moved) return;
+        d.moved = true;
+        this.canvas.style.cursor = "grabbing";
+        const moved = M.shiftTrack(d.original, (x - d.x) / app.scale);
+        app.tracks = app.tracks.map((t, i) => (i === d.row ? moved : t));
+        const end = M.trackEnd(moved);
+        app.region = end ? [M.trackStart(moved), end] : null;
+        this.draw();
+      }
+    }
+
+    edgeScroll(x) {
+      const app = this.app;
+      if (x > this.width() - 20) app.viewStart += 30 / app.scale;
+      else if (x < LEFT + 10 && app.viewStart > 0) app.viewStart = Math.max(0, app.viewStart - 30 / app.scale);
+    }
+
+    up() {
+      const d = this.drag;
+      this.drag = null;
+      this.snapLine = null;
+      if (!d) return;
+      const app = this.app;
+      if ((d.kind === "clip" || d.kind === "track") && d.moved) {
+        const current = app.tracks;
+        app.tracks = d.before;
+        app.change(current, d.row, { status: d.kind === "clip" ? "Clip verschoben · Strg+Z macht den Schritt rückgängig." : "Spur verschoben · Strg+Z macht den Schritt rückgängig." });
+      } else if (d.kind === "range" && app.region && app.region[1] - app.region[0] > 0) {
+        app.info("Bereich markiert · Strg+C kopiert, Entf löscht, L wiederholt ihn.");
+      }
+      this.canvas.style.cursor = "";
+      app.updateRangeLabel();
+      this.draw();
+    }
+
+    double(e) {
+      const app = this.app;
+      if (!app.editable()) return;
+      const { x, y } = this.point(e);
+      const hit = this.hit(x, y);
+      if (hit.kind === "name") { app.rename(hit.row); return; }
+      if (hit.kind !== "lane") return;
+      const t = app.tracks[hit.row];
+      if (t.instrument) { app.openRoll(hit.row); return; }
+      const frame = this.frame(x);
+      const k = t.clips.findIndex(c => c.offset <= frame && frame < M.clipEnd(c));
+      if (k >= 0) {
+        const clip = t.clips[k];
+        app.selected = hit.row; app.rows = [hit.row];
+        app.region = [clip.offset, M.clipEnd(clip)];
+        app.selectedClip = [hit.row, k];
+        app.updateRangeLabel();
+        this.draw();
+      }
+    }
+
+    context(e) {
+      e.preventDefault();
+      const app = this.app;
+      if (!app.editable()) return;
+      const { x, y } = this.point(e);
+      const hit = this.hit(x, y);
+      const frame = this.frame(x);
+      app.stopPlayback();
+      if (hit.kind === "empty" || hit.kind === "ruler") {
+        app.menus.track.popup(e.clientX, e.clientY);
+        return;
+      }
+      if (x < LEFT) {
+        app.selected = hit.row; app.rows = [hit.row]; app.region = null; app.selectedClip = null;
+        app.inspector();
+        this.draw();
+        app.menus.lane.popup(e.clientX, e.clientY);
+        return;
+      }
+      const inside = app.region && app.selectedRows().includes(hit.row) && app.region[0] <= frame && frame < app.region[1];
+      if (!inside) {
+        app.selected = hit.row; app.rows = [hit.row]; app.region = null; app.selectedClip = null;
+        app.setCursor(this.snapFrame(frame));
+        app.inspector();
+      }
+      app.menus.edit.popup(e.clientX, e.clientY);
+    }
+
+    wheel(e) {
+      const app = this.app;
+      if (!app.tracks.length) return;
+      e.preventDefault();
+      const { x } = this.point(e);
+      if (e.ctrlKey || e.metaKey) {
+        app.zoom(e.deltaY < 0 ? 1.25 : 1 / 1.25, x > LEFT ? x : null);
+      } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        const delta = (e.shiftKey ? e.deltaY : e.deltaX) || e.deltaY;
+        app.viewStart = Math.max(0, Math.min(this.extent() - this.span(), app.viewStart + delta / app.scale));
+        this.draw();
+      } else {
+        this.scrollY += e.deltaY;
+        this.clampScroll();
+        this.draw();
+      }
+    }
+  }
+
+  root.SW.Board = Board;
+  root.SW.boardConst = { LEFT, RULER, HEADER, COLORS, ROLE_ICON, C, clock, stamp };
+})(window);

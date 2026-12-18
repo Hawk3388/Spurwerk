@@ -1,0 +1,67 @@
+"""Prüft, dass Desktop-App und Spurwerk Web dieselben .songstudio-Dateien lesen.
+
+Aufruf aus dem Stammverzeichnis:
+    .venv/Scripts/python.exe Webseite/tests/austausch.py
+"""
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "Studioquelle"))
+import instrumente  # noqa: E402
+from mischpult import Asset, Clip, Track, load_project, save_project  # noqa: E402
+
+NODE = r"""
+const M = require(process.argv[1] + '/js/model.js');
+const F = require(process.argv[1] + '/js/files.js');
+const fs = require('fs');
+(async () => {
+  const data = fs.readFileSync(process.argv[2]);
+  const { tracks, assets } = await F.loadSongstudio(data.buffer.slice(data.byteOffset, data.byteOffset + data.length), () => { throw new Error('resample'); });
+  const summary = tracks.map(t => ({ name: t.name, role: t.role, instrument: t.instrument, channels: t.channels, notes: t.notes,
+    clips: t.clips.map(c => [c.start, c.stop, c.offset, assets.get(c.asset).channels[0][c.start + 3]]) }));
+  const extra = M.makeTrack({ name: 'Aus dem Web', role: 'Keyboard', instrument: 'Pluck', notes: [[44100, 66150, 64, 96]] });
+  const parts = F.saveSongstudio(tracks.concat([extra]), assets);
+  fs.writeFileSync(process.argv[3], Buffer.concat(parts.map(p => Buffer.from(p.buffer, p.byteOffset, p.byteLength))));
+  console.log(JSON.stringify(summary));
+})().catch(e => { console.error(e); process.exit(1); });
+"""
+
+
+def main():
+    rng = np.random.default_rng(3)
+    stereo = Asset(rng.uniform(-.5, .5, (44100, 2)).astype("float32"))
+    mono = Asset(rng.uniform(-.5, .5, (30000, 1)).astype("float32"))
+    beat = Track(stereo, "Beat", "Beat", 44100)
+    voice = Track(mono, "Stimme", "Gesang", 20000, start=1000, offset=5000, strength=76)
+    keys = Track(Asset(np.zeros((1, 2), "float32")), "Bass 1", "Keyboard", 0, instrument="808").with_notes(
+        [instrumente.Note(0, 22050, 36, 96), instrumente.Note(22050, 44100, 43, 110)])
+    with tempfile.TemporaryDirectory() as folder:
+        first, second = Path(folder) / "desktop.songstudio", Path(folder) / "web.songstudio"
+        save_project(first, [beat, voice, keys])
+        out = subprocess.run(["node", "-e", NODE, str(ROOT / "Webseite"), str(first), str(second)],
+                             capture_output=True, text=True, check=True).stdout
+        web = json.loads(out)
+        assert [t["name"] for t in web] == ["Beat", "Stimme", "Bass 1"], web
+        assert web[0]["channels"] == 2 and web[1]["channels"] == 1
+        start, stop, offset, sample = web[1]["clips"][0]
+        assert (start, stop, offset) == (1000, 20000, 5000)
+        assert abs(sample - float(mono.samples[1003, 0])) < 1e-6
+        assert web[2]["instrument"] == "808" and web[2]["notes"] == [[0, 22050, 36, 96], [22050, 44100, 43, 110]]
+        tracks = load_project(second)
+        assert [t.name for t in tracks] == ["Beat", "Stimme", "Bass 1", "Aus dem Web"]
+        assert tracks[1].strength == 76, "Desktop-Einstellungen gehen beim Speichern im Web nicht verloren"
+        assert tracks[1].clips[0].offset == 5000
+        assert np.allclose(tracks[0].clips[0].asset.samples, stereo.samples)
+        assert [(n.start, n.pitch) for n in tracks[3].notes] == [(44100, 64)]
+        assert tracks[3].instrument == "Pluck"
+    print("Austausch Desktop ⇄ Web: OK")
+
+
+if __name__ == "__main__":
+    main()

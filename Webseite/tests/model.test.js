@@ -1,0 +1,98 @@
+"use strict";
+// node --test Webseite/tests/model.test.js
+const test = require("node:test");
+const assert = require("node:assert");
+const M = require("../js/model.js");
+const F = require("../js/files.js");
+
+const clip = (asset, start, stop, offset) => ({ asset, start, stop, offset, name: "" });
+const audio = clips => M.makeTrack({ name: "A", clips });
+const notes = list => M.makeTrack({ name: "N", instrument: "Bass", notes: list });
+
+test("section cuts clips at the range and shifts them", () => {
+  const out = M.section([clip("a", 0, 100, 50)], 80, 120, -80);
+  assert.deepStrictEqual(out, [clip("a", 30, 70, 0)]);
+});
+
+test("delete closes the gap, gap keeps later clips in place", () => {
+  const t = audio([clip("a", 0, 100, 0), clip("b", 0, 50, 200)]);
+  const closed = M.splice(t, 50, 100, null, 0);
+  assert.deepStrictEqual(closed.clips.map(c => [c.asset, c.offset, c.start, c.stop]), [["a", 0, 0, 50], ["b", 150, 0, 50]]);
+  const gap = M.splice(t, 50, 100, null, 50);
+  assert.deepStrictEqual(gap.clips.map(c => [c.asset, c.offset]), [["a", 0], ["b", 200]]);
+});
+
+test("copy and paste inserts behind the target and moves later audio", () => {
+  const t = audio([clip("a", 0, 100, 0)]);
+  const board = M.copyRange([t], [0], 10, 30);
+  assert.strictEqual(board.length, 20);
+  const { tracks, rows } = M.paste([t], [0], 100, 100, board);
+  assert.deepStrictEqual(rows, [0]);
+  assert.deepStrictEqual(tracks[0].clips.map(c => [c.offset, c.start, c.stop]), [[0, 0, 100], [100, 10, 30]]);
+});
+
+test("notes and recordings never share a track", () => {
+  const a = audio([clip("a", 0, 100, 0)]), n = notes([[0, 50, 40, 96]]);
+  const board = M.copyRange([a, n], [1], 0, 50);
+  const { tracks, rows } = M.paste([a, n], [0], 0, 0, board);
+  assert.strictEqual(tracks.length, 3);
+  assert.deepStrictEqual(rows, [2]);
+  assert.strictEqual(tracks[2].instrument, "Bass");
+  assert.deepStrictEqual(tracks[2].notes, [[0, 50, 40, 96]]);
+  assert.deepStrictEqual(tracks[0].clips, a.clips);
+});
+
+test("split cuts clips and notes", () => {
+  const t = M.split(audio([clip("a", 0, 100, 0)]), [40]);
+  assert.deepStrictEqual(t.clips.map(c => [c.offset, c.start, c.stop]), [[0, 0, 40], [40, 40, 100]]);
+  const n = M.split(notes([[0, 100, 40, 96]]), [40]);
+  assert.deepStrictEqual(n.notes, [[0, 40, 40, 96], [40, 100, 40, 96]]);
+});
+
+test("moving a clip stops at its neighbours", () => {
+  const t = audio([clip("a", 0, 100, 0), clip("b", 0, 100, 300)]);
+  assert.strictEqual(M.moveClip(t, 0, 250).clips[0].offset, 200);
+  assert.strictEqual(M.moveClip(t, 1, 10).clips[1].offset, 100);
+});
+
+test("paste on several tracks needs matching rows", () => {
+  const a = audio([clip("a", 0, 100, 0)]), b = audio([clip("b", 0, 100, 0)]), c = audio([]);
+  const board = M.copyRange([a, b], [0, 1], 0, 10);
+  assert.throws(() => M.paste([a, b, c], [0, 1, 2], 0, 0, board), /genauso viele/);
+});
+
+test("retime keeps notes on the new grid", () => {
+  assert.deepStrictEqual(M.retime([[22050, 44100, 60, 96]], 120, 60), [[44100, 88200, 60, 96]]);
+});
+
+test("WAV round trip in 24 bit and float", () => {
+  const left = Float32Array.from({ length: 300 }, (_, i) => Math.sin(i / 7) * .8);
+  const right = Float32Array.from(left, v => -v);
+  for (const format of ["pcm24", "float"]) {
+    const parsed = F.parseWav(F.encodeWav([left, right], 44100, format));
+    assert.strictEqual(parsed.rate, 44100);
+    assert.strictEqual(parsed.channels.length, 2);
+    for (let i = 0; i < 300; i++) assert.ok(Math.abs(parsed.channels[1][i] - right[i]) < 2e-6);
+  }
+});
+
+test("songstudio round trip keeps clips, notes and desktop fields", async () => {
+  const asset = F.makeAsset([Float32Array.from({ length: 1000 }, (_, i) => (i % 100) / 100)]);
+  const assets = new Map([[asset.id, asset]]);
+  const vocal = M.makeTrack({ name: "Stimme", role: "Gesang", gain: -3, clips: [clip(asset.id, 100, 600, 2000)], extra: { strength: 76, hall: 30 } });
+  const bass = M.makeTrack({ name: "Bass 1", role: "Keyboard", channels: 2, instrument: "808", bpm: 96, notes: [[0, 22050, 36, 96]] });
+  const parts = F.saveSongstudio([vocal, bass], assets);
+  const bytes = Buffer.concat(parts.map(p => Buffer.from(p.buffer, p.byteOffset, p.byteLength)));
+  const loaded = await F.loadSongstudio(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length), () => assert.fail());
+  const [v, b] = loaded.tracks;
+  assert.strictEqual(v.name, "Stimme");
+  assert.strictEqual(v.gain, -3);
+  assert.deepStrictEqual(v.extra, { strength: 76, hall: 30 });
+  assert.deepStrictEqual([v.clips[0].start, v.clips[0].stop, v.clips[0].offset], [100, 600, 2000]);
+  const back = loaded.assets.get(v.clips[0].asset);
+  assert.strictEqual(back.length, 1000);
+  assert.ok(Math.abs(back.channels[0][555] - asset.channels[0][555]) < 1e-7);
+  assert.strictEqual(b.instrument, "808");
+  assert.strictEqual(b.bpm, 96);
+  assert.deepStrictEqual(b.notes, [[0, 22050, 36, 96]]);
+});
