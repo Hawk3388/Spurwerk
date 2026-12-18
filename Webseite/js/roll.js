@@ -7,6 +7,10 @@
   const BLACK = new Set([1, 3, 6, 8, 10]);
   const GRIDS = { "1/4": 1, "1/8": 2, "1/16": 4, "1/32": 8, "Triolen": 3 };
   const TOUCH = { "Sanft": 32, "Leise": 55, "Normal": 96, "Kräftig": 124 };
+  const HINTS = {
+    draw: "Klick setzt Note · Ränder ziehen ändert Anfang oder Ende · Markierte Noten gemeinsam ziehen · Rechts ziehen löscht",
+    select: "Rahmen ziehen markiert · Markierte Noten ziehen oder mit Pfeiltasten verschieben · Strg+D wiederholt · Entf löscht",
+  };
 
   class Roll {
     constructor(app, node) {
@@ -22,6 +26,8 @@
       this.selection = new Set();
       this.mouse = null;
       this.pasteAtHead = false;
+      this.tool = "draw";
+      this.erase = null;
       this.build();
     }
 
@@ -41,7 +47,17 @@
       };
       let wrap;
       [wrap, this.sound] = select("Klang", M.SOUNDS, v => this.app.setSound(this.row, v));
-      bar.append(this.back, this.title, wrap);
+      this.tools = U.el("div", "segmented roll-tools");
+      this.toolButtons = {};
+      for (const [tool, label, tip] of [["draw", "Zeichnen", "Klick ins Raster setzt Noten"], ["select", "Auswählen", "Ziehen im Raster markiert mit einem Rahmen"]]) {
+        const b = U.el("button", tool === this.tool ? "on" : "", label);
+        b.type = "button";
+        b.title = tip;
+        b.addEventListener("click", () => this.setTool(tool));
+        this.tools.appendChild(b);
+        this.toolButtons[tool] = b;
+      }
+      bar.append(this.back, this.title, this.tools, wrap);
       const tempo = U.el("label", "roll-field");
       tempo.appendChild(U.el("span", null, "Tempo"));
       this.tempo = U.el("input");
@@ -69,18 +85,17 @@
       });
       this.touch.value = "Normal";
       bar.appendChild(wrap);
-      this.hint = U.el("span", "roll-hint");
-      bar.appendChild(this.hint);
+      this.hint = U.el("div", "roll-hint");
       this.canvas = U.el("canvas", "roll-canvas");
       this.canvas.tabIndex = 0;
-      this.node.append(bar, this.canvas);
+      this.node.append(bar, this.canvas, this.hint);
       this.ctx = this.canvas.getContext("2d");
       const c = this.canvas;
       c.addEventListener("pointerdown", e => this.down(e));
       c.addEventListener("pointermove", e => this.moveMouse(e));
       c.addEventListener("pointerup", e => this.up(e));
       c.addEventListener("pointerleave", () => { this.mouse = null; });
-      c.addEventListener("contextmenu", e => this.remove(e));
+      c.addEventListener("contextmenu", e => e.preventDefault());
       c.addEventListener("wheel", e => this.wheel(e), { passive: false });
     }
 
@@ -113,7 +128,7 @@
         this.start = Math.max(0, Math.floor(this.app.cursor / this.beat() / 4) * 4);
       }
       this.top = Math.max(this.top, M.LOW + this.rows() - 1);
-      this.say(t.notes.length ? "Ziehe Noten zum Verschieben, am rechten Rand für die Länge. Rechtsklick löscht." :
+      this.say(t.notes.length || this.tool === "select" ? HINTS[this.tool] :
         "Klicke ins Raster für eine Note oder ziehe für einen längeren Ton. Links kannst du vorhören.");
       this.draw();
       setTimeout(() => this.canvas.focus(), 0);
@@ -137,6 +152,23 @@
     }
 
     say(text) { this.hint.textContent = text; }
+
+    setTool(tool) {
+      this.tool = tool;
+      this.drag = null;
+      this.band = null;
+      for (const [name, b] of Object.entries(this.toolButtons)) b.classList.toggle("on", name === tool);
+      this.say(HINTS[tool]);
+      this.canvas.focus();
+      this.draw();
+    }
+
+    /** Both ends of a note can be dragged. Short notes keep a middle for moving. */
+    edge(note, x) {
+      const left = this.x(note[0]), right = this.x(note[1]);
+      const grip = Math.min(7, (right - left) * .3);
+      return x >= right - grip ? "resize" : x <= left + grip ? "start" : "move";
+    }
 
     resize() {
       const ratio = root.devicePixelRatio || 1;
@@ -175,6 +207,7 @@
       }
       this.drawRegion(h);
       for (const n of t.notes) {
+        if (this.erase && this.erase.has(n)) continue;
         const a = this.x(n[0]), b = this.x(n[1]), y = this.y(n[2]);
         if (b < KEY || a > w || y < RULER - ROW || y > h) continue;
         const selected = this.selection.has(n);
@@ -279,6 +312,7 @@
     }
 
     down(e) {
+      if (e.button === 2) { this.eraseStart(e); return; }
       if (e.button !== 0) return;
       this.canvas.focus();
       const { x, y } = this.point(e);
@@ -302,23 +336,26 @@
       const t = this.track();
       const note = this.noteAt(x, y);
       if (note) {
-        if (e.shiftKey) {
+        if (e.shiftKey || e.ctrlKey || e.metaKey) {
           if (this.selection.has(note)) this.selection.delete(note); else this.selection.add(note);
           this.draw();
           return;
         }
         if (!this.selection.has(note)) this.selection = new Set([note]);
-        const edge = this.x(note[1]) - x < 7 && this.x(note[1]) - this.x(note[0]) > 10;
-        this.drag = { kind: edge ? "resize" : "move", x, y, note, before: t.notes, moved: false };
+        this.drag = { kind: this.edge(note, x), x, y, note, before: t.notes, moved: false };
         this.velocity = note[3];
         this.touch.value = Object.keys(TOUCH).find(k => TOUCH[k] === note[3]) || this.touch.value;
         this.hear(note[2], note[3]);
         this.draw();
         return;
       }
-      if (e.shiftKey) {
-        this.drag = { kind: "band", x, y };
+      if (e.shiftKey || e.ctrlKey || e.metaKey || this.tool === "select") {
+        // A frame in the empty grid marks notes. With Ctrl it adds to the marking.
+        const base = e.ctrlKey || e.metaKey ? new Set(this.selection) : new Set();
+        this.selection = new Set(base);
+        this.drag = { kind: "band", x, y, base };
         this.band = { x1: x, y1: y, x2: x, y2: y };
+        this.draw();
         return;
       }
       const start = this.floor(this.frame(x));
@@ -334,10 +371,12 @@
     moveMouse(e) {
       const { x, y } = this.point(e);
       this.mouse = { x, y };
+      if (this.erase) { this.eraseAt(x, y); return; }
       const d = this.drag;
       if (!d) {
         const note = y >= RULER && x >= KEY ? this.noteAt(x, y) : null;
-        this.canvas.style.cursor = note ? (this.x(note[1]) - x < 7 ? "ew-resize" : "grab") : x < KEY ? "pointer" : "";
+        this.canvas.style.cursor = note ? (this.edge(note, x) === "move" ? "grab" : "ew-resize") :
+          x < KEY || y < RULER ? "pointer" : this.tool === "draw" ? "crosshair" : "default";
         const hover = x < KEY && y >= RULER ? this.pitch(y) : null;
         if (hover !== this.hoverPitch) { this.hoverPitch = hover; this.draw(); }
         return;
@@ -394,16 +433,27 @@
         this.selection = new Set(fixed.filter((n, i) => set.has(d.before[i])));
         this.app.tracks = this.app.tracks.map((tr, i) => (i === this.row ? Object.assign({}, tr, { notes: fixed }) : tr));
         this.draw();
+      } else if (d.kind === "start") {
+        d.moved = true;
+        const step = Math.round(this.step());
+        const delta = this.snap(this.frame(Math.max(KEY, x))) - d.note[0];
+        if (!d.set) d.set = new Set(d.before.filter(n => this.selection.has(n) || n === d.note));
+        const set = d.set;
+        const fixed = d.before.map(n => (set.has(n) ? [Math.max(0, Math.min(n[1] - Math.min(step, n[1] - n[0]), n[0] + delta)), n[1], n[2], n[3]] : n));
+        this.selection = new Set(fixed.filter((n, i) => set.has(d.before[i])));
+        this.app.tracks = this.app.tracks.map((tr, i) => (i === this.row ? Object.assign({}, tr, { notes: fixed }) : tr));
+        this.draw();
       } else if (d.kind === "band") {
         this.band.x2 = x; this.band.y2 = y;
         const lo = this.frame(Math.min(this.band.x1, x)), hi = this.frame(Math.max(this.band.x1, x));
         const p1 = this.pitch(Math.max(this.band.y1, y)), p2 = this.pitch(Math.min(this.band.y1, y));
-        this.selection = new Set(t.notes.filter(n => n[1] > lo && n[0] < hi && n[2] >= p1 && n[2] <= p2));
+        this.selection = new Set([...d.base, ...t.notes.filter(n => n[1] > lo && n[0] < hi && n[2] >= p1 && n[2] <= p2)]);
         this.draw();
       }
     }
 
     up() {
+      if (this.erase) { this.eraseEnd(); return; }
       const d = this.drag;
       this.drag = null;
       this.band = null;
@@ -415,28 +465,48 @@
         const notes = t.notes;
         this.app.tracks = this.app.tracks.map((tr, i) => (i === this.row ? Object.assign({}, tr, { notes: d.before }) : tr));
         this.commit(notes, [d.note], `${M.noteName(d.note[2])} gesetzt · Rechtsklick löscht die Note.`);
-      } else if ((d.kind === "move" || d.kind === "resize") && d.moved) {
+      } else if (d.kind === "move" && !d.moved && this.selection.size > 1) {
+        // A plain click on a marked note keeps only that note.
+        this.selection = new Set([d.note]);
+      } else if ((d.kind === "move" || d.kind === "resize" || d.kind === "start") && d.moved) {
         const notes = t.notes, selection = Array.from(this.selection);
-        if (d.kind === "resize" && selection.length) this.length = selection[0][1] - selection[0][0];
+        if (d.kind !== "move" && selection.length) this.length = selection[0][1] - selection[0][0];
         this.app.tracks = this.app.tracks.map((tr, i) => (i === this.row ? Object.assign({}, tr, { notes: d.before }) : tr));
         this.commit(notes, selection, d.kind === "move" ? "Verschoben." : "Länge geändert.");
       } else if (d.kind === "ruler") {
         this.app.updateRangeLabel();
       } else if (d.kind === "band") {
-        this.say(this.selection.size ? `${this.selection.size} Noten ausgewählt · Pfeiltasten verschieben, Strg+C kopiert.` : "Keine Noten im Rahmen.");
+        const count = this.selection.size;
+        this.say(count ? `${count} ${count === 1 ? "Note" : "Noten"} markiert · Eine davon ziehen oder Pfeiltasten verschiebt alle · Ränder ziehen ändert die Länge · Entf löscht` :
+          "Keine Noten im Rahmen.");
       }
       this.draw();
     }
 
-    remove(e) {
-      e.preventDefault();
+    /** Right click deletes a note. Dragging deletes every note it touches, as one step. */
+    eraseStart(e) {
+      if (!this.app.editable()) return;
+      this.canvas.focus();
+      this.canvas.setPointerCapture(e.pointerId);
+      this.erase = new Set();
       const { x, y } = this.point(e);
+      this.eraseAt(x, y);
+    }
+
+    eraseAt(x, y) {
+      if (y < RULER || x < KEY) return;
       const note = this.noteAt(x, y);
-      if (!note) return;
-      const t = this.track();
-      const notes = t.notes.filter(n => n !== note);
-      this.selection.delete(note);
-      this.commit(notes, Array.from(this.selection), `${M.noteName(note[2])} gelöscht.`);
+      if (note && !this.erase.has(note)) { this.erase.add(note); this.draw(); }
+    }
+
+    eraseEnd() {
+      const erased = this.erase;
+      this.erase = null;
+      if (!erased.size) return;
+      for (const n of erased) this.selection.delete(n);
+      const count = erased.size;
+      this.commit(this.track().notes.filter(n => !erased.has(n)), Array.from(this.selection),
+        `${count} ${count === 1 ? "Note" : "Noten"} gelöscht · Strg+Z holt sie zurück.`);
     }
 
     wheel(e) {

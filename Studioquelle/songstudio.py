@@ -115,8 +115,9 @@ class Studio(Arrangement):
                    "<Home>": lambda: self.jump(0), "<End>": lambda: self.jump(self.duration()),
                    "<Escape>": self.escape, "<Delete>": lambda: self.range_edit("delete"),
                    "<BackSpace>": lambda: self.range_edit("delete"), "<Control-k>": lambda: self.range_edit("delete"),
-                   "<Control-1>": lambda: self.zoom(.5), "<Control-3>": lambda: self.zoom(2),
-                   "<Control-2>": lambda: self.set_view(self.cursor-5*RATE,10*RATE),
+                   # "Key" matters: Tk reads <Control-1> as Ctrl plus the left mouse button.
+                   "<Control-Key-1>": lambda: self.zoom(.5), "<Control-Key-3>": lambda: self.zoom(2),
+                   "<Control-Key-2>": lambda: self.set_view(self.cursor-5*RATE,10*RATE),
                    "<l>": self.toggle_loop, "<Control-f>": self.fit_project, "<Control-e>": self.fit_selection, "<r>": self.record}
         for _, _, key, action in self.commands:
             if key:

@@ -18,6 +18,8 @@ KEY, RULER, ROW = 90, 38, 22
 BLACK = {1, 3, 6, 8, 10}
 GRIDS = {"1/4": 1, "1/8": 2, "1/16": 4, "1/32": 8, "Triolen": 3}
 TOUCH = {"Sanft":32, "Leise":55, "Normal":96, "Kräftig":124}
+HINT_DRAW = "Klick setzt Note   ·   Ränder ziehen ändert Anfang oder Ende   ·   Markierte Noten gemeinsam ziehen   ·   Rechts ziehen löscht"
+HINT_SELECT = "Rahmen ziehen markiert   ·   Markierte Noten ziehen oder mit Pfeiltasten verschieben   ·   Strg+D wiederholt   ·   Entf löscht"
 
 
 class PianoRoll(tk.Frame):
@@ -37,6 +39,8 @@ class PianoRoll(tk.Frame):
         self.preview_device = None
         self.previewing = False
         self.ghosts = ()
+        self.tool = "draw"
+        self.erasing = None
         self.place(x=0,y=0,relwidth=1,relheight=1)
         self.lift()
         self.build()
@@ -60,6 +64,15 @@ class PianoRoll(tk.Frame):
         tk.Label(bar,bg=BG,bd=0,image=icon("keys","accent")).pack(side="left")
         self.title = label(bar,"",13,INK,True)
         self.title.pack(side="left",padx=(8,12))
+        rule(bar,True).pack(side="left",fill="y",padx=(2,14),pady=5)
+        self.tool_buttons = {}
+        for tool, text in (("draw","Zeichnen"),("select","Auswählen")):
+            w = button(bar,text,lambda t=tool:self.set_tool(t),FIELD,INK)
+            w.pack(side="left",padx=2)
+            self.tool_buttons[tool] = w
+        probe = button(bar,"",None,ACCENT,BG)
+        self.tool_styles = (self.tool_buttons["draw"].cget("style"),probe.cget("style"))
+        probe.destroy()
         button(bar,"  Speichern",self.save,BG,LIGHT,icon("save","muted")).pack(side="right")
         self.redo_btn = button(bar,"",lambda:self.history(True),BG,LIGHT,icon("redo"))
         self.undo_btn = button(bar,"",lambda:self.history(False),BG,LIGHT,icon("undo"))
@@ -125,7 +138,7 @@ class PianoRoll(tk.Frame):
         c.pack(fill="both",expand=True)
         for event,fn in (("<Configure>",self.resize),("<Button-1>",self.press),
                          ("<B1-Motion>",self.move),("<ButtonRelease-1>",self.release),
-                         ("<Motion>",self.hover),("<Leave>",self.unhover),("<Button-3>",self.remove_at),
+                         ("<Motion>",self.hover),("<Leave>",self.unhover),("<Button-3>",self.erase_start),("<B3-Motion>",self.erase_move),("<ButtonRelease-3>",self.erase_end),
                          ("<MouseWheel>",self.wheel)):
             c.bind(event,fn)
         for key,dx,dy in (("Left",-1,0),("Right",1,0),("Up",0,1),("Down",0,-1)):
@@ -197,14 +210,26 @@ class PianoRoll(tk.Frame):
         self.undo_btn.config(state="normal" if self.undo_count else "disabled")
         self.redo_btn.config(state="normal" if self.redo_count else "disabled")
         self.count.config(text=f"{len(self.notes)} Noten" if len(self.notes)!=1 else "1 Note")
-        self.hint.config(text="Klick setzt Note   ·   Am Rand ziehen für Länge   ·   Umschalt + Ziehen markiert   ·   Rechtsklick löscht")
-        if not self.notes:
+        self.show_tool()
+        if not self.notes and self.tool == "draw":
             self.hint.config(text="Links Töne vorhören   ·   Im Raster Noten zeichnen   ·   Leertaste spielt den Song ab")
         self.selection.intersection_update(self.notes)
         if len(self.selection)==1:
             self.velocity = next(iter(self.selection)).velocity
         self.refresh_controls()
         self.draw()
+
+    def set_tool(self, tool):
+        self.tool = tool
+        self.drag = None
+        self.show_tool()
+        self.canvas.focus_set()
+        self.draw()
+
+    def show_tool(self):
+        for tool, w in self.tool_buttons.items():
+            w.configure(style=self.tool_styles[tool == self.tool])
+        self.hint.config(text=HINT_DRAW if self.tool == "draw" else HINT_SELECT)
 
     def leave(self):
         if not self.app.editable():
@@ -430,9 +455,9 @@ class PianoRoll(tk.Frame):
         if e.y<RULER or e.x<KEY:
             cursor = "hand2"
         elif n:
-            cursor = "sb_h_double_arrow" if e.x>=self.x(n.end)-6 else "fleur"
+            cursor = "fleur" if self.edge(n,e.x)=="move" else "sb_h_double_arrow"
         else:
-            cursor = "crosshair"
+            cursor = "crosshair" if self.tool=="draw" else "arrow"
         self.canvas.config(cursor=cursor)
         self.canvas.delete("hover")
         if e.y>=RULER:
@@ -462,9 +487,11 @@ class PianoRoll(tk.Frame):
             self.hear(pitch)
             return
         n = self.hit(e)
-        if n is None and e.state & 1:
-            self.drag = ("box",e.x,e.y)
-            self.selection.clear()
+        if n is None and (e.state & 5 or self.tool=="select"):
+            # A frame in the empty grid marks notes. With Ctrl it adds to the marking.
+            base = set(self.selection) if e.state & 4 else set()
+            self.drag = ("box",e.x,e.y,base)
+            self.selection = set(base)
             self.draw()
             return
         if n is None:
@@ -483,11 +510,17 @@ class PianoRoll(tk.Frame):
                 self.selection = {n}
             self.velocity = n.velocity
             self.refresh_controls()
-            mode = "resize" if e.x>=self.x(n.end)-min(7,(self.x(n.end)-self.x(n.start))*.4) else "move"
+            mode = self.edge(n,e.x)
         self.drag = (mode,n,e.x,pitch)
         self.pending = {n} if mode=="new" else self.selection.copy()
         self.draw()
         self.hear(pitch)
+
+    def edge(self, n, x):
+        """Both ends of a note can be dragged. Short notes keep a middle for moving."""
+        left, right = self.x(n.start), self.x(n.end)
+        grip = min(7,(right-left)*.3)
+        return "resize" if x>=right-grip else "start" if x<=left+grip else "move"
 
     def moved(self, dx, dy):
         dy = min(HIGH-max(n.pitch for n in self.selection),max(LOW-min(n.pitch for n in self.selection),dy))
@@ -508,8 +541,8 @@ class PianoRoll(tk.Frame):
         if mode=="box":
             left,right = sorted((n,max(KEY,e.x)))
             top,bottom = sorted((rest[0],max(RULER,e.y)))
-            self.selection = {a for a in self.notes if self.x(a.end)>left and self.x(a.start)<right
-                              and self.y(a.pitch)+ROW>top and self.y(a.pitch)<bottom}
+            self.selection = rest[1] | {a for a in self.notes if self.x(a.end)>left and self.x(a.start)<right
+                                        and self.y(a.pitch)+ROW>top and self.y(a.pitch)<bottom}
             self.draw()
             self.canvas.create_rectangle(left,top,right,bottom,outline="#8ecbff",dash=(4,2))
             return
@@ -528,6 +561,10 @@ class PianoRoll(tk.Frame):
             elif mode=="resize":
                 delta = self.frame(e.x,True)-n.end
                 self.pending = {replace(a,end=max(a.start+round(step),a.end+delta)) for a in self.selection}
+            elif mode=="start":
+                delta = self.frame(e.x,True)-n.start
+                self.pending = {replace(a,start=max(0,min(a.end-min(round(step),a.end-a.start),a.start+delta)))
+                                for a in self.selection}
             else:
                 self.pending = self.moved(round((e.x-x)*self.division/self.beat_px),self.pitch(e.y)-pitch)
             first = min(self.pending)
@@ -544,10 +581,20 @@ class PianoRoll(tk.Frame):
             if self.selection:
                 self.velocity = min(self.selection).velocity
                 self.refresh_controls()
+                count = len(self.selection)
+                self.hint.config(text=f"{count} {'Note' if count==1 else 'Noten'} markiert   ·   Eine davon ziehen oder Pfeiltasten verschiebt alle"
+                                 "   ·   Ränder ziehen ändert die Länge   ·   Entf löscht")
             self.draw()
             return
         resume = mode=="ruler" and self.drag[2]
-        if mode!="ruler" and (abs(e.x-self.drag[2])>3 or self.pitch(e.y)!=self.drag[3]):
+        still = mode!="ruler" and abs(e.x-self.drag[2])<=3 and self.pitch(e.y)==self.drag[3]
+        if mode=="move" and still and len(self.selection)>1:
+            # A plain click on a marked note keeps only that note.
+            self.drag = None
+            self.selection = {n}
+            self.draw()
+            return
+        if mode!="ruler" and not still:
             self.move(e)
         self.drag = None
         if mode=="ruler":
@@ -559,11 +606,29 @@ class PianoRoll(tk.Frame):
             if mode=="move" and self.pitch(e.y)!=n.pitch:
                 self.hear(self.pitch(e.y))
 
-    def remove_at(self, e):
+    def erase_start(self, e):
+        """Right click deletes a note. Dragging deletes every note it touches, as one step."""
+        if not self.app.editable():
+            return
+        self.canvas.focus_set()
+        self.erasing = set()
+        self.erase_move(e)
+
+    def erase_move(self, e):
+        if self.erasing is None:
+            return
         n = self.hit(e)
-        if n:
-            self.selection = {n}
-            self.replace_selection(set())
+        if n and n not in self.erasing:
+            self.erasing.add(n)
+            self.draw()
+
+    def erase_end(self, e):
+        erased, self.erasing = self.erasing or set(), None
+        if not erased:
+            return
+        self.selection -= erased
+        self.edit(set(self.notes)-erased)
+        self.hint.config(text=f"{len(erased)} {'Note' if len(erased)==1 else 'Noten'} gelöscht   ·   Strg+Z holt sie zurück")
 
     def replace_selection(self, notes):
         unchanged = set(self.notes)-self.selection
@@ -639,8 +704,8 @@ class PianoRoll(tk.Frame):
             self.save(True)
         elif key in ("<Control-y>","<Control-z>","<Control-Shift-Z>"):
             self.history(key!="<Control-z>")
-        elif key in ("<Control-1>","<Control-3>"):
-            self.zoom(1.3 if key=="<Control-1>" else 1/1.3)
+        elif key in ("<Control-Key-1>","<Control-Key-3>"):
+            self.zoom(1.3 if key=="<Control-Key-1>" else 1/1.3)
         elif key == "<Control-a>":
             self.selection = set(self.notes)
             self.draw()
@@ -706,6 +771,8 @@ class PianoRoll(tk.Frame):
         for n in self.ghosts:
             self.bar(n,width,height,ghost=True)
         for n in self.notes:
+            if self.erasing and n in self.erasing:
+                continue
             if not moving or n not in self.selection:
                 self.bar(n,width,height,n in self.selection)
         if moving:

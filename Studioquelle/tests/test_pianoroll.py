@@ -251,6 +251,55 @@ class RollTests(unittest.TestCase):
         self.canvas.event_generate(key)
         self.root.update()
 
+    def test_both_edges_frame_selection_group_move_and_erase(self):
+        roll = self.roll
+        y = roll.y(36)+10
+        for k in (1,2):
+            self.gesture(KEY+roll.beat_px*k+5,y)
+        self.assertEqual(roll.notes,(Note(RATE//2,3*RATE//4,36),Note(RATE,5*RATE//4,36)))
+        # The left edge moves the start, the end stays.
+        self.gesture(int(roll.x(RATE//2))+2,y,-38)
+        self.assertEqual(roll.notes[0],Note(RATE//4,3*RATE//4,36))
+        # The select tool frames notes and never creates one.
+        roll.set_tool("select")
+        self.gesture(KEY+2,roll.y(40)+5,roll.beat_px*3,6*ROW)
+        self.assertEqual(len(roll.notes),2)
+        self.assertEqual(roll.selection,set(roll.notes))
+        self.assertIn("2 Noten markiert",roll.hint["text"])
+        # Dragging one marked note moves all of them.
+        before = roll.notes
+        middle = int((roll.x(RATE)+roll.x(5*RATE//4))/2)
+        self.gesture(middle,y,roll.beat_px)
+        self.assertEqual(roll.notes,tuple(sorted(n.shift(RATE//2) for n in before)))
+        # Both edges of all marked notes change together.
+        self.gesture(int(roll.x(roll.notes[1].end))-2,y,38)
+        self.assertEqual([n.end-n.start for n in roll.notes],[3*RATE//4,RATE//2])
+        # In the draw tool Ctrl adds a frame to the marking.
+        roll.set_tool("draw")
+        first, second = roll.notes
+        self.gesture(int(roll.x(first.start))+20,y)
+        self.assertEqual(roll.selection,{first})
+        self.clock += 1000
+        x = int(roll.x(second.start))-4
+        self.canvas.event_generate("<Button-1>",x=x,y=y-ROW,time=self.clock,state=4)
+        self.canvas.event_generate("<B1-Motion>",x=x+60,y=y+ROW,time=self.clock+20,state=4)
+        self.canvas.event_generate("<ButtonRelease-1>",x=x+60,y=y+ROW,time=self.clock+50,state=4)
+        self.root.update()
+        self.assertEqual(roll.selection,{first,second})
+        self.assertEqual(len(roll.notes),2)
+        # A right drag deletes every note it touches, undone in one step.
+        self.canvas.event_generate("<Button-3>",x=int(roll.x(first.start))+10,y=y)
+        self.canvas.event_generate("<B3-Motion>",x=int(roll.x(second.start))+10,y=y)
+        self.canvas.event_generate("<ButtonRelease-3>",x=int(roll.x(second.start))+10,y=y)
+        self.root.update()
+        self.assertEqual(roll.notes,())
+        self.key("<Control-z>")
+        self.assertEqual(roll.notes,(first,second))
+        # Ctrl+click never zooms. The keys Ctrl+1 and Ctrl+3 still do.
+        width = roll.beat_px
+        self.key("<Control-Key-1>")
+        self.assertGreater(roll.beat_px,width)
+
     def test_empty_instrument_switch_centres_bass_register(self):
         roll = self.roll
         roll.set_sound("E-Piano")
@@ -376,6 +425,7 @@ class RollTests(unittest.TestCase):
         roll.play_song()
         self.assertEqual(app.cursor,RATE//4)
         self.canvas.event_generate("<Button-3>",x=KEY+5,y=roll.y(36)+10)
+        self.canvas.event_generate("<ButtonRelease-3>",x=KEY+5,y=roll.y(36)+10)
         self.assertEqual(len(roll.notes),2)
 
     def test_phrase_selection_and_timbre_controls(self):

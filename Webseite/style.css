@@ -326,6 +326,9 @@ input[type=range]::-moz-range-thumb { width: 14px; height: 14px; border-radius: 
   flex: none;
 }
 .roll-bar .btn { height: 32px; }
+.roll-tools { background: var(--bg); flex: none; }
+.roll-tools button { padding: 5px 14px; }
+.roll-bar .roll-tools button.on { background: var(--accent); color: var(--bg); }
 .roll-title { font-weight: 700; font-size: 15px; max-width: 160px; overflow: hidden; text-overflow: ellipsis; }
 .roll-field { display: inline-flex; align-items: center; gap: 7px; color: var(--soft); }
 .roll-field .unit { color: var(--soft); }
@@ -339,7 +342,19 @@ select, .roll-field input, .text-input {
 }
 .roll-field input { width: 62px; }
 select option { background: var(--paper); }
-.roll-hint { color: var(--soft); font-size: 12px; overflow: hidden; text-overflow: ellipsis; flex: 1; text-align: right; }
+.roll-hint {
+  flex: none;
+  height: 30px;
+  line-height: 30px;
+  padding: 0 14px;
+  color: var(--soft);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: var(--sub);
+  border-top: 1px solid #252c3c;
+}
 .roll-canvas { flex: 1; width: 100%; min-height: 0; display: block; outline: none; }
 
 /* ---------- Footer ---------- */
