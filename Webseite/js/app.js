@@ -3,7 +3,7 @@
 (function (root) {
   const SW = root.SW, M = SW.model, F = SW.files, U = SW.ui, B = SW.boardConst;
   const RATE = M.RATE;
-  const VERSION = "0.5.4";
+  const VERSION = "0.5.5";
   const $ = id => document.getElementById(id);
   const AUDIO_TYPES = "audio/*,.wav,.mp3,.flac,.ogg,.oga,.opus,.m4a,.aac,.aif,.aiff,.webm";
   const ROLE_FILES = { Beat: "Instrumental", Gesang: "Gesang", Keyboard: "Keyboard", Melodievorlage: "Melodievorlage" };
@@ -123,7 +123,8 @@
 
     changeNotes(row, notes, status) {
       const tracks = this.tracks.slice();
-      tracks[row] = M.withContent(tracks[row], [], notes);
+      // Edited notes stay in their note clips. Notes outside every clip get a new one.
+      tracks[row] = M.withContent(tracks[row], tracks[row].clips, notes);
       this.change(tracks, row, { status });
     }
 
@@ -374,7 +375,7 @@
     setTempo(bpm) {
       const old = this.tracks[this.roll.row] ? this.tracks[this.roll.row].bpm : 120;
       if (bpm === old) return;
-      const tracks = this.tracks.map(t => (t.instrument ? Object.assign({}, t, { bpm, notes: M.retime(t.notes, t.bpm, bpm) }) : t));
+      const tracks = this.tracks.map(t => (t.instrument ? M.retimeTrack(t, bpm) : t));
       this.change(tracks, this.selected, { status: `Tempo ${bpm} BPM · Gilt für alle Notenspuren. Aufnahmen bleiben unverändert.` });
     }
 
@@ -1202,7 +1203,8 @@
         const saved = await SW.store.load();
         if (saved && !this.tracks.length) {
           for (const record of saved.assets) this.assets.set(record.id, F.makeAsset(record.channels, record.id));
-          this.tracks = saved.state.tracks.map(t => M.makeTrack(t));
+          // Sessions before note clips kept notes only. They get their clips here.
+          this.tracks = saved.state.tracks.map(t => M.makeTrack(t)).map(t => (t.instrument ? M.withContent(t, t.clips, t.notes) : t));
           this.name = saved.state.name || "Neuer Song";
           this.cursor = saved.state.cursor || 0;
           this.selected = Math.min(saved.state.selected == null ? 0 : saved.state.selected, this.tracks.length - 1);
@@ -1214,7 +1216,7 @@
           this.info("Willkommen bei Spurwerk Web.");
         }
         const keep = new Set();
-        for (const t of this.tracks) for (const c of t.clips) keep.add(c.asset);
+        for (const t of this.tracks) for (const c of t.clips) if (c.asset) keep.add(c.asset);
         await SW.store.prune(keep);
       } catch (error) {
         this.info("Die letzte Sitzung konnte nicht geladen werden.");

@@ -248,8 +248,13 @@
           this.line(LEFT + 1, mid, width, mid, C.GRID);
         }
       }
-      if (t.instrument) this.drawNotes(t, y, bottom, color);
-      else t.clips.forEach((clip, k) => this.drawClip(clip, t, y, bottom - 1, selected, app.selectedClip && app.selectedClip[0] === i && app.selectedClip[1] === k));
+      if (t.instrument && !t.clips.length) this.drawNotes(t, y, bottom, color);
+      else {
+        let pitches = null;
+        if (t.notes.length) pitches = [Math.min(...t.notes.map(n => n[2])), Math.max(...t.notes.map(n => n[2]))];
+        t.clips.forEach((clip, k) => this.drawClip(clip, t, y, bottom - 1, selected,
+          app.selectedClip && app.selectedClip[0] === i && app.selectedClip[1] === k, pitches));
+      }
       if (recording && app.recordPreview) this.drawRecording(t, y, bottom);
       if (!t.clips.length && !t.instrument && !recording && width - LEFT > 325) {
         this.text("Zum Aufnehmen Startpunkt anklicken und R drücken", LEFT + 15, (y + bottom) / 2, C.SOFT, 10);
@@ -262,36 +267,37 @@
       }
     }
 
+    /** An empty note track invites drawing. Filled ones show note clips like audio clips. */
     drawNotes(t, y, bottom, color) {
       if (t.mute) color = "#858d96";
-      const caption = t.notes.length ? "Noten bearbeiten" : "Noten einzeichnen";
-      this.text(caption + "  ›", LEFT + 12, y + 11, color, 9, "bold");
-      if (!t.notes.length) {
-        this.text("Doppelklick öffnet die Piano-Roll", LEFT + 15, (y + HEADER + bottom) / 2, C.SOFT, 10);
-        return;
-      }
-      let low = Infinity, high = -Infinity;
-      for (const n of t.notes) { low = Math.min(low, n[2]); high = Math.max(high, n[2]); }
+      this.text("Noten einzeichnen  ›", LEFT + 12, y + 11, color, 9, "bold");
+      this.text("Doppelklick öffnet die Piano-Roll", LEFT + 15, (y + HEADER + bottom) / 2, C.SOFT, 10);
+    }
+
+    drawClipNotes(t, clip, y, bottom, a, b, color, pitches) {
+      const [low, high] = pitches;
       const centre = (y + HEADER + bottom) / 2;
       const scale = (bottom - y - HEADER - 16) / Math.max(12, high - low);
-      const view0 = this.app.viewStart, view1 = view0 + this.span();
+      const lo = clip.offset, hi = M.clipEnd(clip);
       this.ctx.fillStyle = color;
       for (const n of t.notes) {
-        if (n[1] < view0 || n[0] > view1) continue;
-        const a = Math.max(LEFT, this.x(n[0])), b = Math.min(this.width(), this.x(n[1]));
+        if (n[0] < lo || n[0] >= hi) continue;
+        const na = Math.max(a, this.x(n[0])), nb = Math.min(b, this.x(n[1]));
+        if (nb <= na) continue;
         const mid = centre + ((low + high) / 2 - n[2]) * scale;
-        this.ctx.fillRect(a, mid - 2, Math.max(2, b - a - 1), 4);
+        this.ctx.fillRect(na, mid - 2, Math.max(2, nb - na - 1), 4);
       }
     }
 
-    drawClip(clip, t, y, bottom, selected, focused) {
+    drawClip(clip, t, y, bottom, selected, focused, pitches) {
       const app = this.app;
       const start = Math.max(clip.offset, app.viewStart);
       const end = Math.min(M.clipEnd(clip), app.viewStart + this.span() + 1);
       if (end <= start) return;
       const a = this.x(start), b = this.x(end);
-      const color = t.mute ? "#858d96" : COLORS[t.role];
-      const fill = t.mute ? "#30353b" : FILLS[t.role];
+      const bass = M.BASSES.includes(t.instrument);
+      const color = t.mute ? "#858d96" : bass ? "#b9a2ff" : COLORS[t.role];
+      const fill = t.mute ? "#30353b" : bass ? "#2a2546" : FILLS[t.role];
       this.rect(a, y + 1, Math.max(1, b - a - 1), bottom - y - 1, fill);
       this.rect(a, y + 1, Math.max(1, b - a - 1), HEADER - 1, focused ? (t.role === "Gesang" ? "#664139" : C.FIELD) : fill);
       this.line(a, y + 1, b - 1, y + 1, color);
@@ -299,6 +305,10 @@
       if (b - a > 35) {
         const label = clip.name || t.name;
         this.text(label.slice(0, Math.max(1, Math.floor((b - a - 12) / 7))), a + 6, y + 11, C.LIGHT, 8, "bold");
+      }
+      if (t.instrument) {
+        if (pitches) this.drawClipNotes(t, clip, y, bottom, a, b, color, pitches);
+        return;
       }
       const asset = app.assets.get(clip.asset);
       if (!asset) return;
@@ -437,7 +447,7 @@
         return { kind: "header", row };
       }
       if (y < top + HEADER) {
-        if (t.instrument) return { kind: "noteStrip", row };
+        if (t.instrument && !t.clips.length) return { kind: "noteStrip", row };
         const frame = this.frame(x);
         const k = t.clips.findIndex(c => c.offset <= frame && frame < M.clipEnd(c));
         if (k >= 0) return { kind: "clipTitle", row, clip: k };
@@ -493,6 +503,7 @@
         this.drag = { kind: "clip", row: hit.row, clip: hit.clip, x, original: t, offset: clip.offset, moved: false, before: app.tracks };
         app.inspector();
         this.draw();
+        if (t.instrument) app.info("Notenclip markiert · Ziehen verschiebt ihn · Doppelklick öffnet die Piano-Roll.");
         return;
       }
       // Lane: set the playhead, shift extends, dragging marks a range.
@@ -600,6 +611,7 @@
       const { x, y } = this.point(e);
       const hit = this.hit(x, y);
       if (hit.kind === "name") { app.rename(hit.row); return; }
+      if (hit.kind === "clipTitle" && app.tracks[hit.row].instrument) { app.openRoll(hit.row); return; }
       if (hit.kind !== "lane") return;
       const t = app.tracks[hit.row];
       if (t.instrument) { app.openRoll(hit.row); return; }

@@ -981,11 +981,13 @@ class Studio(Arrangement):
             for x,txt,on in buttons:
                 c.create_rectangle(x,y+58,x+54,y+77,fill=color if on else FIELD,outline=color if on else "#3c4861")
                 c.create_text(x+27,y+67,text=txt,fill=BG if on else LIGHT,font=("Segoe UI",8))
-            if t.instrument:
+            if t.instrument and not t.clips:
                 self.draw_notes(t,y,bottom,color)
             else:
+                notes = t.notes
+                pitches = (min(n.pitch for n in notes),max(n.pitch for n in notes)) if notes else None
                 for clip in t.clips:
-                    self.draw_clip(clip,t,y,bottom-CLIP_INSET,selected)
+                    self.draw_clip(clip,t,y,bottom-CLIP_INSET,selected,pitches)
         self.range_overlay()
         self.mark_cursor()
 

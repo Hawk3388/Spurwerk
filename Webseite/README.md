@@ -9,7 +9,7 @@ Spurwerk im Browser, ohne Installation. Die Oberfläche entspricht der Desktop-A
 - Audiodateien laden: WAV, MP3, FLAC, OGG und alles, was der Browser abspielen kann. Du kannst Dateien auch einfach ins Fenster ziehen.
 - Mikrofon oder Keyboard aufnehmen. **Aufnehmen** legt eine neue Spur an und zeigt die Aufnahme live.
 - Schneiden wie in der Desktop-App: Bereich markieren, Strg+C, an die Zielstelle klicken, Strg+V. Dazu Ausschneiden, Teilen (Strg+I), Duplizieren (Strg+D), Löschen mit und ohne Lücke, Clips verschieben, Rückgängig.
-- Bass- und Melodiespuren in der Piano-Roll mit allen neun Klängen der Desktop-App.
+- Bass- und Melodiespuren in der Piano-Roll mit allen neun Klängen der Desktop-App. In der Übersicht liegen die Noten in Notenclips, die du wie Audioclips markierst, verschiebst, kopierst und teilst.
 - Lautstärke, Stumm, Solo, Loop und Zoom.
 - Export als WAV (24 Bit). Die Melodievorlage kommt nicht in den Export.
 - `.songstudio`-Projekte öffnen und speichern, in beide Richtungen mit der Desktop-App. Desktop-Einstellungen wie Auto-Tune-Stärke, Hall oder Chor bleiben beim Speichern im Web erhalten.

@@ -402,6 +402,38 @@ class ArrangementTests(unittest.TestCase):
         self.assertEqual(len(app.tracks[0].clips),1)
         self.assertEqual(app.tracks[2].instrument,"Pluck")
 
+    def test_note_clips_select_move_copy_and_open_like_audio_clips(self):
+        from instrumente import Note
+        app = self.studio
+        lane = Track.instrument_track("Bass 1","Bass").with_notes([Note(0,RATE,40),Note(RATE,2*RATE,43)])
+        app.reset_project((app.tracks[0],lane),None)
+        self.root.update_idletasks()
+        y = app.row_tops[1]+9-app.board.canvasy(0)
+        def gesture(x, dx=0):
+            app.press(SimpleNamespace(x=x,y=y,state=0))
+            app.move(SimpleNamespace(x=x+dx,y=y,state=0))
+            app.release(SimpleNamespace(x=x+dx,y=y,state=0))
+        # The title of a note clip selects it like an audio clip, without opening the roll.
+        gesture(app.x_at(RATE))
+        self.assertIsNone(app.roll)
+        self.assertEqual((app.rows,app.region),((1,),(0,2*RATE)))
+        gesture(app.x_at(RATE), app.x_at(2*RATE)-app.x_at(0))
+        moved = app.tracks[1]
+        self.assertAlmostEqual(moved.clips[0].offset/RATE,2,delta=.05)
+        self.assertEqual([n.start-moved.clips[0].offset for n in moved.notes],[0,RATE])
+        app.range_edit("copy")
+        app.range_edit("paste")
+        self.assertEqual(len(app.tracks[1].clips),2)
+        self.assertEqual(app.tracks[1].clips[1].offset,moved.clips[0].end)
+        app.selected,app.rows,app.region = 1,(1,),(moved.clips[0].offset+RATE//2,moved.clips[0].offset+RATE)
+        app.range_edit("delete")
+        self.assertEqual(len(app.tracks[1].notes),4)
+        self.assertEqual(app.tracks[1].clips[0].end-app.tracks[1].clips[0].offset,RATE//2)
+        app.double_click(SimpleNamespace(x=app.x_at(app.tracks[1].clips[0].offset+100),y=y+40))
+        self.assertIsNotNone(app.roll)
+        app.roll.leave()
+        self.assertIsNone(app.roll)
+
     def test_shortcuts_work_with_caps_lock(self):
         app = self.studio
         for key in ("c","C","v","V","x","s","S"):

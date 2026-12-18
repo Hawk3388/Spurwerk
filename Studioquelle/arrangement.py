@@ -7,6 +7,7 @@ import tkinter as tk
 import numpy as np
 
 import schnitt
+from instrumente import BASSES, clip_notes
 from mischpult import RATE
 from oberflaeche import ACCENT, COLORS, EDGE, FIELD, INK, LIGHT, SOFT, button
 
@@ -315,29 +316,28 @@ class Arrangement:
         c.tag_raise("clip_detail")
 
     def draw_notes(self, track, y, bottom, color):
+        """An empty note track invites drawing. Filled ones show note clips like audio clips."""
         c = self.board
-        width = c.winfo_width()
-        notes = track.notes
         if track.mute:
             color = "#858d96"
-        caption = "Noten einzeichnen" if not notes else "Noten bearbeiten"
-        c.create_text(LEFT+12,y+11,text=caption+"  ›",anchor="w",fill=color,
+        c.create_text(LEFT+12,y+11,text="Noten einzeichnen  ›",anchor="w",fill=color,
                       font=("Segoe UI",9,"bold"),tags="clip_detail")
-        if not notes:
-            c.create_text(LEFT+15,(y+HEADER_BOTTOM+bottom)/2,anchor="w",fill=SOFT,font=("Segoe UI",10),
-                          text="Doppelklick öffnet die Piano-Roll")
-            return
-        low, high = min(n.pitch for n in notes), max(n.pitch for n in notes)
+        c.create_text(LEFT+15,(y+HEADER_BOTTOM+bottom)/2,anchor="w",fill=SOFT,font=("Segoe UI",10),
+                      text="Doppelklick öffnet die Piano-Roll")
+
+    def draw_clip_notes(self, clip, y, bottom, a, b, color, pitches):
+        c = self.board
+        low, high = pitches
         centre = (y+HEADER_BOTTOM+bottom)/2
         scale = (bottom-y-HEADER_BOTTOM-16)/max(12,high-low)
-        for n in notes:
-            a, b = max(LEFT,self.x_at(n.start)), min(width,self.x_at(n.end))
-            if b > a:
+        for n in clip_notes((clip,)):
+            na, nb = max(a,self.x_at(n.start)), min(b,self.x_at(n.end))
+            if nb > na:
                 mid = centre+((low+high)/2-n.pitch)*scale
-                c.create_rectangle(a,mid-2,max(a+2,b-1),mid+2,fill=color,outline="",
+                c.create_rectangle(na,mid-2,max(na+2,nb-1),mid+2,fill=color,outline="",
                                    tags=("clip_detail","note"))
 
-    def draw_clip(self, clip, t, y, bottom, selected):
+    def draw_clip(self, clip, t, y, bottom, selected, pitches=None):
         c = self.board
         start = max(clip.offset, self.view_start)
         end = min(clip.end, self.view_start+self.span())
@@ -345,8 +345,9 @@ class Arrangement:
             return
         a,b = self.x_at(start), self.x_at(end)
         colors = {"Beat":"#19344f","Gesang":"#432f31","Keyboard":"#153c3b","Melodievorlage":"#322a4d"}
-        color = "#858d96" if t.mute else COLORS[t.role]
-        fill = "#30353b" if t.mute else colors[t.role]
+        bass = t.instrument in BASSES
+        color = "#858d96" if t.mute else "#b9a2ff" if bass else COLORS[t.role]
+        fill = "#30353b" if t.mute else "#2a2546" if bass else colors[t.role]
         c.create_rectangle(a,y+CLIP_INSET,max(a+1,b-1),bottom,fill=fill,outline="")
         c.create_rectangle(a,y+CLIP_INSET,max(a+1,b-1),y+HEADER_BOTTOM,
                            fill="#664139" if selected and t.role=="Gesang" else FIELD if selected else fill,outline="")
@@ -355,6 +356,9 @@ class Arrangement:
             c.create_line(a,y+CLIP_INSET,a,bottom,fill=color if selected else EDGE)
         if b-a>35:
             c.create_text(a+6,y+(CLIP_INSET+HEADER_BOTTOM)/2,text=(clip.name or t.name)[:max(1,int((b-a-12)/8))],anchor="w",fill=LIGHT,font=("Segoe UI",8,"bold"),tags="clip_detail")
+        if t.instrument:
+            self.draw_clip_notes(clip,y,bottom,a,b,color,pitches)
+            return
         source = clip.start + start-clip.offset
         length = end-start
         n = max(1,min(length, math.ceil(b-a)))
@@ -460,7 +464,7 @@ class Arrangement:
         self.selected = i
         t = self.tracks[i]
         dy = self.board.canvasy(event.y)-self.row_tops[i]
-        if t.instrument and event.x >= LEFT and dy < HEADER_BOTTOM and not event.state & 1:
+        if t.instrument and not t.clips and event.x >= LEFT and dy < HEADER_BOTTOM and not event.state & 1:
             self.open_roll(i)
             return
         if event.x < LEFT:
@@ -497,6 +501,8 @@ class Arrangement:
                 self.region = (clip.offset, clip.end)
                 self.cursor = clip.offset
                 self.drag = ("clip", i, j, frame)
+                if t.instrument:
+                    self.info("Notenclip markiert · Ziehen verschiebt ihn · Doppelklick öffnet die Piano-Roll.")
             else:
                 frame = self.selection_frame(event.x)
                 anchor = frame
@@ -614,7 +620,7 @@ class Arrangement:
         cursor = ""
         if 0 <= i < len(self.tracks) and event.x >= LEFT:
             title = CLIP_INSET <= self.board.canvasy(event.y)-self.row_tops[i] < HEADER_BOTTOM
-            if self.tracks[i].instrument:
+            if self.tracks[i].instrument and not self.tracks[i].clips:
                 cursor = "hand2" if title else "xterm"
             else:
                 _,clip = self.clip_at(i,self.frame_at(event.x))

@@ -1,4 +1,5 @@
 """Editable notes in project samples and a small polyphonic synthesizer."""
+from bisect import bisect_right
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
@@ -66,6 +67,43 @@ def chords(notes):
         group.append(note)
     if group:
         yield group[0].start, tuple(n.shift(-group[0].start) for n in group)
+
+
+def note_blocks(notes, blocks, bar):
+    """Group notes into clips like audio clips: (start, end, notes).
+
+    A note belongs to the clip it starts in, which grows to hold it. Other notes get
+    whole bars that never reach into a neighbouring clip. Clips without notes vanish.
+    """
+    spans = sorted([lo, hi, []] for lo, hi in blocks if lo < hi)
+    starts = [s[0] for s in spans]
+    fresh = []
+    for n in sorted(notes):
+        k = bisect_right(starts, n.start)-1
+        if k >= 0 and n.start < spans[k][1]:
+            spans[k][2].append(n)
+            continue
+        lo = max(n.start//bar*bar, spans[k][1] if k >= 0 else 0)
+        hi = -(-n.end//bar)*bar
+        if k+1 < len(spans):
+            hi = min(hi, spans[k+1][0])
+        hi = max(hi, n.end)
+        if fresh and lo <= fresh[-1][1]:
+            fresh[-1][1] = max(fresh[-1][1], hi)
+            fresh[-1][2].append(n)
+        else:
+            fresh.append([lo, hi, [n]])
+    merged = []
+    for lo, hi, group in sorted(spans+fresh, key=lambda s: (s[0], s[1])):
+        if not group:
+            continue
+        hi = max(hi, max(n.end for n in group))
+        if merged and lo < merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], hi)
+            merged[-1][2].extend(group)
+        else:
+            merged.append([lo, hi, list(group)])
+    return [(lo, hi, tuple(sorted(group))) for lo, hi, group in merged]
 
 
 def tone(sound, pitch, frames, velocity=96, brightness=55, release=0):

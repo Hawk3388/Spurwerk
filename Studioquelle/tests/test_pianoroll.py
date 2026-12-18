@@ -124,8 +124,9 @@ class InstrumentTests(unittest.TestCase):
         piano = Track.instrument_track("Piano","E-Piano").with_notes(notes,timbre=(74,70,44))
         samples = Mixer().render([piano])[0]
         self.assertEqual(piano.notes,notes)
-        self.assertEqual(piano.clips[1].offset,RATE//4)
-        self.assertGreater(piano.takes()[0].end,RATE//4)
+        # Both notes share one clip that spans the whole bar, like an audio clip.
+        self.assertEqual([(c.offset,c.end) for c in piano.clips],[(0,piano.bar)])
+        self.assertGreater(piano.takes()[0].end,RATE//2)
         self.assertGreater(np.std(samples[RATE//2:]),.001)
         self.assertGreater(np.std(samples[:,0]-samples[:,1]),.001)
         np.testing.assert_allclose(samples,vorhoeren.original([piano])[0])
@@ -133,8 +134,9 @@ class InstrumentTests(unittest.TestCase):
         dry = piano.with_notes(notes,timbre=(74,0,0))
         self.assertLess(dry.sound_end,piano.sound_end)
         self.assertEqual(dry.asset.samples.shape[1],1)
-        edited = piano.with_notes(notes+(Note(RATE,2*RATE,71),))
+        edited = piano.with_notes(notes+(Note(5*RATE,6*RATE,71),))
         self.assertIs(edited.asset,piano.asset)
+        self.assertEqual(len(edited.clips),2)
         with self.assertRaises(ValueError):
             replace(piano,timbre=(50,200,0))
         with tempfile.TemporaryDirectory() as folder:
@@ -202,6 +204,48 @@ class InstrumentTests(unittest.TestCase):
         self.assertEqual(tuple(retime(notes,120,60)),(Note(0,2*RATE,60),Note(RATE,4*RATE,64)))
         with self.assertRaises(ValueError):
             t.with_clips([Clip(Asset(np.zeros((500,1),np.float32)),0,500,0)])
+
+    def test_note_clips_split_move_grow_and_save_like_audio_clips(self):
+        bar = 2*RATE
+        notes = (Note(0,RATE,60),Note(RATE,bar,62),Note(3*bar,3*bar+RATE,64))
+        t = Track.instrument_track("Bass 1","Bass").with_notes(notes)
+        # A gap of a whole bar separates two clips. Each clip spans whole bars.
+        self.assertEqual([(c.offset,c.end) for c in t.clips],[(0,bar),(3*bar,4*bar)])
+        self.assertEqual(t.notes,notes)
+        split = schnitt.split(t,(RATE,))
+        self.assertEqual([(c.offset,c.end) for c in split.clips],[(0,RATE),(RATE,bar),(3*bar,4*bar)])
+        self.assertEqual(split.notes,notes)
+        moved = schnitt.move_clip(split,1,2*bar)
+        self.assertEqual([(c.offset,c.end) for c in moved.clips],[(0,RATE),(2*bar,2*bar+RATE),(3*bar,4*bar)])
+        self.assertEqual(moved.notes,(Note(0,RATE,60),Note(2*bar,2*bar+RATE,62),Note(3*bar,3*bar+RATE,64)))
+        # Roll edits: a note grows its clip, a loose note gets its own bar, an emptied clip goes.
+        edited = moved.with_notes((Note(0,RATE+100,60),Note(2*bar,2*bar+RATE,62),
+                                   Note(3*bar,3*bar+RATE,64),Note(5*bar+10,5*bar+RATE,67)))
+        self.assertEqual([(c.offset,c.end) for c in edited.clips],
+                         [(0,RATE+100),(2*bar,2*bar+RATE),(3*bar,4*bar),(5*bar,6*bar)])
+        self.assertEqual(len(edited.with_notes(edited.notes[1:]).clips),3)
+        # A note across two clips joins them.
+        joined = edited.with_notes(edited.notes+(Note(2*bar+100,3*bar+100,70),))
+        self.assertEqual([(c.offset,c.end) for c in joined.clips][1],(2*bar,4*bar))
+        slow = moved.retimed(60)
+        self.assertEqual([(c.offset,c.end) for c in slow.clips],[(0,bar),(4*bar,4*bar+bar),(6*bar,8*bar)])
+        self.assertEqual(slow.bpm,60)
+        self.assertEqual(slow.notes[1],Note(4*bar,5*bar,62))
+        with tempfile.TemporaryDirectory() as folder:
+            plain, edited_path = Path(folder)/"plain.songstudio", Path(folder)/"moved.songstudio"
+            save_project(plain,[t])
+            save_project(edited_path,[moved])
+            for path, version, track in ((plain,7,t),(edited_path,8,moved)):
+                with ZipFile(path) as archive:
+                    manifest = __import__("json").loads(archive.read("projekt.json"))
+                self.assertEqual(manifest["version"],version)
+                self.assertEqual("blocks" in manifest["tracks"][0],version==8)
+                loaded, = load_project(path)
+                self.assertEqual([(c.offset,c.end) for c in loaded.clips],[(c.offset,c.end) for c in track.clips])
+                self.assertEqual(loaded.notes,track.notes)
+        mix = Mixer().render([moved])[0]
+        self.assertGreater(np.std(mix[2*bar:2*bar+RATE]),.001)
+        self.assertLess(np.std(mix[bar+RATE//2:2*bar-RATE//4]),np.std(mix[2*bar:2*bar+RATE])/20)
 
 
 class RollTests(unittest.TestCase):
@@ -352,7 +396,14 @@ class RollTests(unittest.TestCase):
         self.assertEqual(app.tracks[1].instrument,"Fläche")
         other.leave()
         self.root.update()
-        app.board.event_generate("<Button-1>",x=LEFT+5,y=app.row_tops[0]+10,time=20000)
+        # A click on the clip title selects the note clip. A double click opens it.
+        app.board.event_generate("<Button-1>",x=app.x_at(RATE*3//2),y=app.row_tops[0]+10,time=20000)
+        app.board.event_generate("<ButtonRelease-1>",x=app.x_at(RATE*3//2),y=app.row_tops[0]+10,time=20050)
+        self.root.update()
+        self.assertIsNone(app.roll)
+        self.assertEqual(app.region,(app.tracks[0].clips[0].offset,app.tracks[0].clips[0].end))
+        from types import SimpleNamespace
+        app.double_click(SimpleNamespace(x=app.x_at(RATE*3//2),y=app.row_tops[0]+50))
         self.root.update()
         self.assertEqual(app.roll.notes,(Note(RATE,2*RATE,38,55),))
         self.assertEqual(app.roll.track.bpm,60)

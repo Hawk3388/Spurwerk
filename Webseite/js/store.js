@@ -66,7 +66,7 @@
     const state = await ask(tx.objectStore("meta").get("session"));
     if (!state || !state.tracks || !state.tracks.length) return null;
     const ids = new Set();
-    for (const t of state.tracks) for (const c of t.clips) ids.add(c.asset);
+    for (const t of state.tracks) for (const c of t.clips) if (c.asset) ids.add(c.asset);
     const assets = [];
     for (const id of ids) {
       const record = await ask(tx.objectStore("assets").get(id));

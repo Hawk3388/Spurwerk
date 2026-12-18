@@ -199,7 +199,7 @@
   }
 
   // ---------- .songstudio ----------
-  const OWN = new Set(["name", "role", "gain", "mute", "solo", "channels", "instrument", "bpm", "timbre", "notes", "clips",
+  const OWN = new Set(["name", "role", "gain", "mute", "solo", "channels", "instrument", "bpm", "timbre", "notes", "blocks", "clips",
     "file", "start", "stop", "offset", "extra_clips", "clip_name", "asset"]);
 
   /** decode(bytes) turns a non-WAV member into {rate, channels}; resample(data) brings it to 44,1 kHz. */
@@ -209,7 +209,7 @@
     const manifestEntry = entries.get("projekt.json");
     if (!manifestEntry) throw new Error("In der Datei fehlt projekt.json. Ist es ein Spurwerk-Projekt?");
     const manifest = JSON.parse(new TextDecoder().decode(await unzip(bytes, manifestEntry)));
-    if (![1, 2, 3, 4, 5, 6, 7].includes(manifest.version)) throw new Error("Diese Projektversion wird nicht unterstützt.");
+    if (![1, 2, 3, 4, 5, 6, 7, 8].includes(manifest.version)) throw new Error("Diese Projektversion wird nicht unterstützt.");
     const assets = new Map(), byFile = new Map(), tracks = [];
     for (const entry of manifest.tracks) {
       const parts = manifest.version >= 3 ? entry.clips || [] :
@@ -241,12 +241,18 @@
       const notes = instrument ? (entry.notes || []).map(n => n.map(Math.round)) : [];
       let channels = entry.channels === 2 ? 2 : 1;
       for (const c of clips) channels = Math.max(channels, assets.get(c.asset).channels.length);
-      tracks.push(M.makeTrack({
+      const blocks = instrument && Array.isArray(entry.blocks) ? entry.blocks : [];
+      if (blocks.some(b => !Array.isArray(b) || b.length !== 2 || !b.every(Number.isInteger) || b[0] < 0 || b[1] <= b[0])) {
+        throw new Error("Ungültige Notenclips im Projekt.");
+      }
+      const track = M.makeTrack({
         name: String(entry.name || "Spur"), role: entry.role, gain: Number(entry.gain) || 0,
         mute: Boolean(entry.mute), solo: Boolean(entry.solo), channels: Math.min(2, channels),
         clips: instrument ? [] : clips, instrument, bpm: Number(entry.bpm) || 120,
         timbre: Array.isArray(entry.timbre) ? entry.timbre.slice(0, 3) : M.DEFAULT_TIMBRE.slice(), notes, extra,
-      }));
+      });
+      const frames = blocks.map(([lo, hi]) => ({ asset: null, start: 0, stop: hi - lo, offset: lo, name: "" }));
+      tracks.push(instrument ? M.withContent(track, frames, notes) : track);
     }
     return { tracks, assets };
   }
@@ -258,6 +264,9 @@
       entry.clips = [];
       if (t.instrument) {
         Object.assign(entry, { instrument: t.instrument, bpm: t.bpm, timbre: t.timbre, notes: t.notes });
+        // Moved or split note clips need Spurwerk 0.5.5. Untouched ones stay readable for 0.5.0.
+        const blocks = t.clips.map(c => [c.offset, M.clipEnd(c)]);
+        if (JSON.stringify(blocks) !== JSON.stringify(M.noteBlocks(t.notes, [], M.barOf(t)))) entry.blocks = blocks;
       } else {
         for (const c of t.clips) {
           if (!members.has(c.asset)) members.set(c.asset, "spuren/" + members.size + ".wav");
@@ -270,7 +279,7 @@
       const asset = assets.get(id);
       files.push({ name: member, data: encodeWav(asset.channels, RATE, "float") });
     }
-    const version = tracks.some(t => t.instrument) ? 7 : 5;
+    const version = entries.some(e => e.blocks) ? 8 : tracks.some(t => t.instrument) ? 7 : 5;
     files.push({ name: "projekt.json", data: new TextEncoder().encode(JSON.stringify({ version, tracks: entries })) });
     return writeZip(files);
   }

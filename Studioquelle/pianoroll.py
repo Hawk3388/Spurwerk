@@ -9,7 +9,7 @@ import sounddevice as sd
 
 from arrangement import timestamp
 import schnitt
-from instrumente import BASSES, DEFAULT_TIMBRE, HIGH, LOW, Note, SOUNDS, name, retime, synthesize
+from instrumente import BASSES, DEFAULT_TIMBRE, HIGH, LOW, Note, SOUNDS, name, synthesize
 from mischpult import RATE
 from oberflaeche import BG, PAPER, INK, SOFT, DARK, LIGHT, ACCENT, SUB, FIELD, button, label, rule
 from transport import audio_rate, output_audio
@@ -333,8 +333,7 @@ class PianoRoll(tk.Frame):
         if bpm != self.track.bpm:
             self.app.stop()
             try:
-                tracks = [replace(t.with_notes(retime(t.notes,t.bpm,bpm)),bpm=bpm)
-                          if t.instrument else t for t in self.app.tracks]
+                tracks = [t.retimed(bpm) if t.instrument else t for t in self.app.tracks]
             except ValueError as exc:
                 self.sync()
                 self.hint.config(text=str(exc))
@@ -640,7 +639,7 @@ class PianoRoll(tk.Frame):
         notes = self.app.note_copy = tuple(sorted(n.shift(-left) for n in self.selection))
         # The overview pastes the same phrase as a section of a note track.
         length = max(n.end for n in notes)
-        self.app.clipboard = schnitt.Clipboard(length,(self.track.with_notes(notes),))
+        self.app.clipboard = schnitt.Clipboard(length,(self.track.with_clips(()).with_notes(notes),))
         self.app.copied = None
         self.paste_at_head = False
 

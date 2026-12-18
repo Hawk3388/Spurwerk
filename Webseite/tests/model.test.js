@@ -96,3 +96,41 @@ test("songstudio round trip keeps clips, notes and desktop fields", async () => 
   assert.strictEqual(b.bpm, 96);
   assert.deepStrictEqual(b.notes, [[0, 22050, 36, 96]]);
 });
+
+test("note clips split, move, grow and save like audio clips", async () => {
+  const bar = 2 * M.RATE, R = M.RATE;
+  const edges = t => t.clips.map(c => [c.offset, M.clipEnd(c)]);
+  const t = M.withContent(notes([]), [], [[0, R, 60, 96], [R, bar, 62, 96], [3 * bar, 3 * bar + R, 64, 96]]);
+  // A gap of a whole bar separates two clips. Each clip spans whole bars.
+  assert.deepStrictEqual(edges(t), [[0, bar], [3 * bar, 4 * bar]]);
+  const split = M.split(t, [R]);
+  assert.deepStrictEqual(edges(split), [[0, R], [R, bar], [3 * bar, 4 * bar]]);
+  const moved = M.moveClip(split, 1, 2 * bar);
+  assert.deepStrictEqual(edges(moved), [[0, R], [2 * bar, 2 * bar + R], [3 * bar, 4 * bar]]);
+  assert.deepStrictEqual(moved.notes.map(n => n[0]), [0, 2 * bar, 3 * bar]);
+  // Roll edits: a note grows its clip, a loose note gets its own bar, an emptied clip goes.
+  const edited = M.withContent(moved, moved.clips, [[0, R + 100, 60, 96], [2 * bar, 2 * bar + R, 62, 96],
+    [3 * bar, 3 * bar + R, 64, 96], [5 * bar + 10, 5 * bar + R, 67, 96]]);
+  assert.deepStrictEqual(edges(edited), [[0, R + 100], [2 * bar, 2 * bar + R], [3 * bar, 4 * bar], [5 * bar, 6 * bar]]);
+  assert.strictEqual(M.withContent(edited, edited.clips, edited.notes.slice(1)).clips.length, 3);
+  const joined = M.withContent(edited, edited.clips, edited.notes.concat([[2 * bar + 100, 3 * bar + 100, 70, 96]]));
+  assert.deepStrictEqual(edges(joined)[1], [2 * bar, 4 * bar]);
+  const slow = M.retimeTrack(moved, 60);
+  assert.deepStrictEqual(edges(slow), [[0, bar], [4 * bar, 5 * bar], [6 * bar, 8 * bar]]);
+  assert.deepStrictEqual(slow.notes[1], [4 * bar, 5 * bar, 62, 96]);
+  // Copy and paste behind itself keeps two clips, like audio.
+  const board = M.copyRange([t], [0], 0, bar);
+  const pasted = M.paste([t], [0], bar, bar, board).tracks[0];
+  assert.deepStrictEqual(edges(pasted).slice(0, 2), [[0, bar], [bar, 2 * bar]]);
+  // Only moved or split clips are written, as version 8. Desktop 0.5.0 still reads the rest.
+  for (const [track, version] of [[t, 7], [moved, 8]]) {
+    const parts = F.saveSongstudio([track], new Map());
+    const bytes = Buffer.concat(parts.map(p => Buffer.from(p.buffer, p.byteOffset, p.byteLength)));
+    const loaded = await F.loadSongstudio(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length), () => assert.fail());
+    assert.deepStrictEqual(edges(loaded.tracks[0]), edges(track));
+    assert.deepStrictEqual(loaded.tracks[0].notes, track.notes);
+    assert.deepStrictEqual(loaded.tracks[0].extra, {});
+    const json = JSON.parse(Buffer.from(F.readZip(bytes).get("projekt.json") ? await F.unzip(bytes, F.readZip(bytes).get("projekt.json")) : []).toString());
+    assert.strictEqual(json.version, version);
+  }
+});

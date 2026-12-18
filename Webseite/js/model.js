@@ -55,11 +55,56 @@
     return out;
   }
 
+  const barOf = track => Math.round(RATE * 240 / (track.bpm || 120));
+
+  /**
+   * Group notes into clips like audio clips, as in Studioquelle/instrumente.py: [start, end].
+   * A note belongs to the clip it starts in, which grows to hold it. Other notes get
+   * whole bars that never reach into a neighbouring clip. Clips without notes vanish.
+   */
+  function noteBlocks(notes, blocks, bar) {
+    const spans = blocks.filter(b => b[0] < b[1]).map(b => [b[0], b[1], []]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const fresh = [];
+    for (const n of notes.slice().sort(byStart)) {
+      let k = -1;
+      for (let i = 0; i < spans.length && spans[i][0] <= n[0]; i++) k = i;
+      if (k >= 0 && n[0] < spans[k][1]) { spans[k][2].push(n); continue; }
+      const lo = Math.max(Math.floor(n[0] / bar) * bar, k >= 0 ? spans[k][1] : 0);
+      let hi = Math.ceil(n[1] / bar) * bar;
+      if (k + 1 < spans.length) hi = Math.min(hi, spans[k + 1][0]);
+      hi = Math.max(hi, n[1]);
+      const last = fresh[fresh.length - 1];
+      if (last && lo <= last[1]) { last[1] = Math.max(last[1], hi); last[2].push(n); }
+      else fresh.push([lo, hi, [n]]);
+    }
+    const merged = [];
+    for (const [lo, start, group] of spans.concat(fresh).sort((a, b) => a[0] - b[0] || a[1] - b[1])) {
+      if (!group.length) continue;
+      const hi = Math.max(start, ...group.map(n => n[1]));
+      const last = merged[merged.length - 1];
+      if (last && lo < last[1]) { last[1] = Math.max(last[1], hi); last[2].push(...group); }
+      else merged.push([lo, hi, group.slice()]);
+    }
+    return merged.map(([lo, hi]) => [lo, hi]);
+  }
+
+  /** A note clip has no recording. Its edges frame the notes like an audio clip. */
+  function noteClip(lo, hi) {
+    return { asset: null, start: 0, stop: hi - lo, offset: lo, name: "" };
+  }
+
   function withContent(track, clips, notes) {
-    return Object.assign({}, track, {
-      clips: track.instrument ? [] : clips.slice().sort(byOffset),
-      notes: track.instrument ? notes.slice().sort(byStart) : [],
-    });
+    if (!track.instrument) return Object.assign({}, track, { clips: clips.slice().sort(byOffset), notes: [] });
+    notes = notes.slice().sort(byStart);
+    const blocks = noteBlocks(notes, clips.map(c => [c.offset, clipEnd(c)]), barOf(track));
+    return Object.assign({}, track, { clips: blocks.map(([lo, hi]) => noteClip(lo, hi)), notes });
+  }
+
+  /** Change the tempo of a note track. Notes and clip edges keep their beat. */
+  function retimeTrack(track, bpm) {
+    const ratio = track.bpm / bpm;
+    const clips = track.clips.map(c => noteClip(Math.round(c.offset * ratio), Math.round(clipEnd(c) * ratio)));
+    return withContent(Object.assign({}, track, { bpm }), clips, retime(track.notes, track.bpm, bpm));
   }
 
   function lane(track, left, right, shift) {
@@ -107,8 +152,12 @@
     const c = clips[index];
     offset = Math.max(index ? clipEnd(clips[index - 1]) : 0, offset);
     if (index + 1 < clips.length) offset = Math.min(offset, clips[index + 1].offset - (c.stop - c.start));
-    clips[index] = Object.assign({}, c, { offset: Math.round(offset) });
-    return withContent(track, clips, track.notes);
+    offset = Math.round(offset);
+    clips[index] = Object.assign({}, c, { offset });
+    // The notes of a note clip travel with it.
+    const lo = c.offset, hi = clipEnd(c), delta = offset - c.offset;
+    const notes = track.notes.map(n => (n[0] >= lo && n[0] < hi ? [n[0] + delta, n[1] + delta, n[2], n[3]] : n));
+    return withContent(track, clips, notes);
   }
 
   function shiftTrack(track, delta) {
@@ -198,7 +247,7 @@
   const api = {
     RATE, ROLES, BASSES, MELODIES, SOUNDS, DEFAULT_TIMBRE, LOW, HIGH, uid, noteName, makeTrack, clipEnd,
     section, noteSection, copyRange, splice, split, trim, moveClip, shiftTrack, paste, trackEnd,
-    trackStart, duration, edges, retime, sameContent, audible, withContent,
+    trackStart, duration, edges, retime, sameContent, audible, withContent, noteBlocks, retimeTrack, barOf,
   };
   root.SW = root.SW || {};
   root.SW.model = api;

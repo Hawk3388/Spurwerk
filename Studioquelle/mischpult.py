@@ -58,6 +58,28 @@ def short_note_asset(sound, score, timbre):
     return Asset(instrumente.synthesize(sound, score, timbre), score)
 
 
+@lru_cache(maxsize=32)
+def long_chord(sound, score, timbre):
+    return instrumente.synthesize(sound, score, timbre)
+
+
+@lru_cache(maxsize=48)
+def note_clip_asset(sound, score, timbre):
+    """One clip of a note track: its chords rendered once and summed, with release tails."""
+    parts = []
+    for offset, chord in instrumente.chords(score):
+        if max(n.end for n in chord) <= 2*RATE:
+            parts.append((offset, short_note_asset(sound, chord, timbre).samples))
+        else:
+            parts.append((offset, long_chord(sound, chord, timbre)))
+    if len(parts) == 1 and not parts[0][0]:
+        return Asset(parts[0][1], score)
+    out = np.zeros((max(o+len(s) for o, s in parts), max(s.shape[1] for _, s in parts)), dtype=np.float32)
+    for offset, samples in parts:
+        out[offset:offset+len(samples)] += samples
+    return Asset(out, score)
+
+
 @dataclass(frozen=True)
 class Clip:
     asset: Asset
@@ -136,23 +158,29 @@ class Track:
     def notes(self):
         return tuple(instrumente.clip_notes(self.clips)) if self.instrument else ()
 
-    def with_notes(self, notes, sound=None, timbre=None):
+    @property
+    def bar(self):
+        return round(RATE*240/self.bpm)
+
+    def with_notes(self, notes, sound=None, timbre=None, blocks=None):
+        """Edited notes stay in their clips. Notes outside every clip get new ones."""
         lane = replace(self, instrument=sound or self.instrument,
                        timbre=self.timbre if timbre is None else timbre)
-        reuse = {}
-        if lane.instrument==self.instrument and lane.timbre==self.timbre:
-            reuse = {c.asset.score:c.asset for c in self.clips}
-        clips = []
-        for offset, score in instrumente.chords(notes):
-            stop = max(n.end for n in score)
-            if score in reuse:
-                asset = reuse[score]
-            elif stop <= 2*RATE:
-                asset = short_note_asset(lane.instrument, score, lane.timbre)
-            else:
-                asset = Asset(instrumente.synthesize(lane.instrument, score, lane.timbre), score)
-            clips.append(Clip(asset, 0, stop, offset))
-        return lane._replace_clips(tuple(clips))
+        if blocks is None:
+            blocks = [(c.offset, c.end) for c in self.clips]
+        return lane._note_clips(instrumente.note_blocks(notes, blocks, lane.bar))
+
+    def retimed(self, bpm):
+        """Change the tempo of a note track. Notes and clip edges keep their beat."""
+        ratio = self.bpm/bpm
+        blocks = [(round(c.offset*ratio), round(c.end*ratio)) for c in self.clips]
+        notes = instrumente.retime(self.notes, self.bpm, bpm)
+        return replace(self, bpm=bpm).with_notes(notes, blocks=blocks)
+
+    def _note_clips(self, blocks):
+        return self._replace_clips(tuple(
+            Clip(note_clip_asset(self.instrument, tuple(n.shift(-lo) for n in notes), self.timbre), 0, hi-lo, lo)
+            for lo, hi, notes in blocks))
 
     @property
     def clips(self):
@@ -164,8 +192,9 @@ class Track:
     def sound_end(self):
         if not self.clips:
             return 0
-        last = self.clips[-1]
-        return last.offset+len(last.asset.samples) if self.instrument else last.end
+        if self.instrument:
+            return max(c.offset+len(c.asset.samples) for c in self.clips)
+        return self.clips[-1].end
 
     def takes(self):
         # A key release may overlap the following note without changing edit points.
@@ -188,7 +217,9 @@ class Track:
         if self.instrument:
             if any(not c.asset.score for c in clips):
                 raise ValueError("Für Aufnahmen und Audiodateien bitte eine Audiospur wählen.")
-            return self.with_notes(instrumente.clip_notes(clips))
+            # Each clip keeps its own edges, like a cut or moved audio clip.
+            blocks = ((c.offset, c.end, tuple(sorted(instrumente.clip_notes((c,))))) for c in clips)
+            return self._note_clips([b for b in blocks if b[2]])
         return self._replace_clips(clips)
 
     def _replace_clips(self, clips):
@@ -413,7 +444,12 @@ def save_project(path, tracks):
                          if k not in ("asset", "start", "stop", "offset", "extra_clips","clip_name")}
                 entry["clips"] = []
                 if t.instrument:
-                    entry["notes"] = [[n.start,n.end,n.pitch,n.velocity] for n in t.notes]
+                    notes = t.notes
+                    entry["notes"] = [[n.start,n.end,n.pitch,n.velocity] for n in notes]
+                    # Moved or split note clips need 0.5.5 or newer. Untouched ones stay readable for 0.5.0.
+                    blocks = [[c.offset,c.end] for c in t.clips]
+                    if blocks != [[lo,hi] for lo,hi,_ in instrumente.note_blocks(notes,(),t.bar)]:
+                        entry["blocks"] = blocks
                     entries.append(entry)
                     continue
                 entry.pop("instrument")
@@ -429,7 +465,7 @@ def save_project(path, tracks):
                     raw.seek(0)
                     with archive.open(member, "w", force_zip64=True) as dest:
                         shutil.copyfileobj(raw, dest, length=1024*1024)
-            version = 7 if any(t.instrument for t in tracks) else 5
+            version = 8 if any("blocks" in e for e in entries) else 7 if any(t.instrument for t in tracks) else 5
             archive.writestr("projekt.json", json.dumps({"version": version, "tracks": entries}, ensure_ascii=False))
     atomic_file(path, write)
 
@@ -438,7 +474,7 @@ def load_project(path):
     tracks = []
     with ZipFile(path) as archive:
         manifest = json.loads(archive.read("projekt.json"))
-        if manifest.get("version") not in (1, 2, 3, 4, 5, 6, 7):
+        if manifest.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8):
             raise ValueError("Diese Projektversion wird nicht unterstützt.")
         assets = {}
         empty = Asset(np.zeros((1,1), dtype="float32"))
@@ -452,6 +488,7 @@ def load_project(path):
                 parts = [dict(file=data.pop("file"), start=data.pop("start",0),
                               stop=data.pop("stop"), offset=data.pop("offset",0))]
             score = data.pop("notes", None)
+            blocks = data.pop("blocks", None)
             clips = []
             for part in parts:
                 name = part["file"]
@@ -468,7 +505,12 @@ def load_project(path):
             if track.instrument:
                 if clips or not isinstance(score,list) or any(not isinstance(n,list) or len(n)!=4 for n in score):
                     raise ValueError("Ungültige Noten im Projekt.")
-                track = track.with_notes(instrumente.Note(*n) for n in score)
+                if blocks is not None and (not isinstance(blocks,list) or any(
+                        not isinstance(b,list) or len(b)!=2 or not all(type(v) is int for v in b)
+                        or not 0 <= b[0] < b[1] for b in blocks)):
+                    raise ValueError("Ungültige Notenclips im Projekt.")
+                track = track.with_notes((instrumente.Note(*n) for n in score),
+                                         blocks=None if blocks is None else [tuple(b) for b in blocks])
             else:
                 track = track.with_clips(clips)
             if (track.role not in ROLES or track.tuning_mode not in ("scale", "music")
