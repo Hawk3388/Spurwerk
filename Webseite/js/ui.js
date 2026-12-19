@@ -1,5 +1,5 @@
 "use strict";
-// Bausteine der Oberfläche: Symbole, Menüs und Fenster im Spurwerk-Design.
+// Bausteine der Oberfläche: Symbole, Menüs und Fenster im Songstudio-Design.
 (function (root) {
   const SYMBOLS = "wave new open save export plus down undo redo play pause stop record back mic keys guide beat sliders more volume compare check arrow".split(" ");
   const TONES = ["light", "muted", "dark", "accent", "disabled"];

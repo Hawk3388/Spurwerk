@@ -8,6 +8,8 @@
   const noises = new WeakMap();
   const rooms = new WeakMap();
   const renders = new Map();
+  const sampleBuffers = new Map();
+  let lookup = () => null;
 
   const hzOf = pitch => 440 * Math.pow(2, (pitch - 69) / 12);
   const opened = (bright, vel) => Math.pow(2, (bright - 55) / 20 + (vel - 96) / 42);
@@ -15,6 +17,8 @@
 
   /** Release in seconds for each sound, scaled by "Ausklang" (0 to 100, default 40). */
   function release(sound, timbre) {
+    // Same curve as Studioquelle/instrumente.synthesize for an imported sound.
+    if (sound === M.CUSTOM) return .045 + 1.35 * Math.pow(timbre[1] / 100, 2);
     const base = { "Bass": .06, "808": .12, "E-Bass": .08, "Pick-Bass": .07, "E-Piano": .35, "Wurli": .25,
       "Gitarre": .3, "Pluck": .25, "Fläche": .9 }[sound] || .2;
     return base * Math.pow(2, (timbre[1] - 40) / 22);
@@ -282,7 +286,44 @@
     "Pick-Bass": (c, o, h, w, e, v, t, r) => string(c, o, h, w, e, v, t, r, "Pick-Bass"),
   };
 
-  function voice(ctx, out, sound, pitch, when, seconds, vel, timbre) {
+  /** An AudioBuffer works in every context, so one copy per imported sound is enough. */
+  function sampleBuffer(asset) {
+    if (!sampleBuffers.has(asset.id)) {
+      const buffer = new AudioBuffer({ numberOfChannels: asset.channels.length, length: asset.length, sampleRate: RATE });
+      asset.channels.forEach((d, c) => buffer.copyToChannel(d, c));
+      sampleBuffers.set(asset.id, buffer);
+      if (sampleBuffers.size > 24) sampleBuffers.delete(sampleBuffers.keys().next().value);
+    }
+    return sampleBuffers.get(asset.id);
+  }
+
+  /** The imported sound at another pitch: faster or slower playback, cut at the key release. */
+  function sampled(ctx, out, sample, pitch, when, end, vel, timbre, rel) {
+    const asset = sample && lookup(sample.asset);
+    if (!asset) return;
+    const src = ctx.createBufferSource();
+    src.buffer = sampleBuffer(asset);
+    src.playbackRate.value = Math.pow(2, (pitch - sample.root - (sample.cents || 0) / 100) / 12);
+    const shelf = ctx.createBiquadFilter();
+    shelf.type = "highshelf";
+    shelf.frequency.value = 1500;
+    shelf.gain.value = (timbre[0] - 55) * .18;
+    const vca = ctx.createGain();
+    const level = vel / 96;
+    vca.gain.setValueAtTime(0, when);
+    vca.gain.linearRampToValueAtTime(level, when + .001);
+    vca.gain.setValueAtTime(level, end);
+    vca.gain.setTargetAtTime(0, end, rel / 4);
+    src.connect(shelf).connect(vca).connect(out);
+    src.start(when);
+    src.stop(end + rel);
+  }
+
+  function voice(ctx, out, sound, pitch, when, seconds, vel, timbre, sample = null) {
+    if (sound === M.CUSTOM) {
+      sampled(ctx, out, sample, pitch, when, when + Math.max(.02, seconds), vel, timbre, release(sound, timbre));
+      return;
+    }
     const render = VOICES[sound] || VOICES["E-Piano"];
     render(ctx, out, hzOf(pitch), when, when + Math.max(.02, seconds), vel, timbre, release(sound, timbre));
   }
@@ -320,7 +361,8 @@
   }
 
   function renderKey(track) {
-    return JSON.stringify([track.instrument, track.timbre, track.notes]);
+    const s = track.instrument === M.CUSTOM && track.sample;
+    return JSON.stringify([track.instrument, track.timbre, track.notes, s ? [s.asset, s.root, s.cents] : null]);
   }
 
   /** Render a note track into one buffer that starts at `at` on the timeline. */
@@ -335,7 +377,7 @@
     const ctx = new OfflineAudioContext(2, length, RATE);
     const input = bus(ctx, ctx.destination, track.timbre);
     for (const [s, e, p, v] of track.notes) {
-      voice(ctx, input, track.instrument, p, (s - at) / RATE, (e - s) / RATE, v, track.timbre);
+      voice(ctx, input, track.instrument, p, (s - at) / RATE, (e - s) / RATE, v, track.timbre, track.sample);
     }
     const job = ctx.startRendering().then(buffer => ({ buffer, at }));
     renders.set(key, job);
@@ -343,10 +385,13 @@
     return job;
   }
 
-  function preview(ctx, destination, sound, pitch, vel, timbre, seconds = .45) {
+  function preview(ctx, destination, sound, pitch, vel, timbre, seconds = .45, sample = null) {
     const input = bus(ctx, destination, timbre);
-    voice(ctx, input, sound, pitch, ctx.currentTime + .01, seconds, vel, timbre);
+    voice(ctx, input, sound, pitch, ctx.currentTime + .01, seconds, vel, timbre, sample);
   }
 
-  root.SW.synth = { render, preview, voice, release };
+  /** The app tells the synth where imported sounds live: id => asset. */
+  function useAssets(find) { lookup = find; }
+
+  root.SW.synth = { render, preview, voice, release, useAssets };
 })(window);

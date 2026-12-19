@@ -149,7 +149,7 @@
     for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) {
       if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
     }
-    if (eocd < 0) throw new Error("Die Datei ist kein Spurwerk-Projekt.");
+    if (eocd < 0) throw new Error("Die Datei ist kein Songstudio-Projekt.");
     let count = view.getUint16(eocd + 10, true);
     let start = view.getUint32(eocd + 16, true);
     if ((start === 0xffffffff || count === 0xffff) && eocd >= 20 && view.getUint32(eocd - 20, true) === 0x07064b50) {
@@ -200,33 +200,36 @@
 
   // ---------- .songstudio ----------
   const OWN = new Set(["name", "role", "gain", "mute", "solo", "channels", "instrument", "bpm", "timbre", "notes", "blocks", "clips",
-    "file", "start", "stop", "offset", "extra_clips", "clip_name", "asset"]);
+    "file", "start", "stop", "offset", "extra_clips", "clip_name", "asset", "sample"]);
 
   /** decode(bytes) turns a non-WAV member into {rate, channels}; resample(data) brings it to 44,1 kHz. */
   async function loadSongstudio(buffer, resample) {
     const bytes = new Uint8Array(buffer);
     const entries = readZip(bytes);
     const manifestEntry = entries.get("projekt.json");
-    if (!manifestEntry) throw new Error("In der Datei fehlt projekt.json. Ist es ein Spurwerk-Projekt?");
+    if (!manifestEntry) throw new Error("In der Datei fehlt projekt.json. Ist es ein Songstudio-Projekt?");
     const manifest = JSON.parse(new TextDecoder().decode(await unzip(bytes, manifestEntry)));
-    if (![1, 2, 3, 4, 5, 6, 7, 8].includes(manifest.version)) throw new Error("Diese Projektversion wird nicht unterstützt.");
+    if (![1, 2, 3, 4, 5, 6, 7, 8, 9].includes(manifest.version)) throw new Error("Diese Projektversion wird nicht unterstützt.");
     const assets = new Map(), byFile = new Map(), tracks = [];
+    async function member(file) {
+      if (!byFile.has(file)) {
+        const found = entries.get(file);
+        if (!found) throw new Error("Im Projekt fehlt die Audiodatei " + file + ".");
+        let audio = parseWav(await unzip(bytes, found));
+        if (!audio) throw new Error("Die Audiodatei " + file + " kann nicht gelesen werden.");
+        if (audio.rate !== RATE) audio = { rate: RATE, channels: await resample(audio) };
+        const asset = makeAsset(audio.channels);
+        assets.set(asset.id, asset);
+        byFile.set(file, asset);
+      }
+      return byFile.get(file);
+    }
     for (const entry of manifest.tracks) {
       const parts = manifest.version >= 3 ? entry.clips || [] :
         [{ file: entry.file, start: entry.start || 0, stop: entry.stop, offset: entry.offset || 0 }];
       const clips = [];
       for (const part of parts) {
-        if (!byFile.has(part.file)) {
-          const member = entries.get(part.file);
-          if (!member) throw new Error("Im Projekt fehlt die Audiodatei " + part.file + ".");
-          let audio = parseWav(await unzip(bytes, member));
-          if (!audio) throw new Error("Die Audiodatei " + part.file + " kann nicht gelesen werden.");
-          if (audio.rate !== RATE) audio = { rate: RATE, channels: await resample(audio) };
-          const asset = makeAsset(audio.channels);
-          assets.set(asset.id, asset);
-          byFile.set(part.file, asset);
-        }
-        const asset = byFile.get(part.file);
+        const asset = await member(part.file);
         const clip = { asset: asset.id, start: part.start, stop: part.stop, offset: part.offset, name: String(part.name || "") };
         if (![clip.start, clip.stop, clip.offset].every(Number.isInteger) || clip.start < 0 || clip.stop <= clip.start ||
             clip.stop > asset.length || clip.offset < (clips.length ? M.clipEnd(clips[clips.length - 1]) : 0)) {
@@ -245,11 +248,20 @@
       if (blocks.some(b => !Array.isArray(b) || b.length !== 2 || !b.every(Number.isInteger) || b[0] < 0 || b[1] <= b[0])) {
         throw new Error("Ungültige Notenclips im Projekt.");
       }
+      let sample = null;
+      if (entry.sample != null) {
+        const s = entry.sample;
+        const cents = s.cents == null ? 0 : s.cents;
+        if (typeof s !== "object" || typeof s.file !== "string" || !Number.isInteger(s.root) || s.root < M.LOW || s.root > M.HIGH ||
+            !Number.isInteger(cents) || Math.abs(cents) > 50) throw new Error("Ungültiger eigener Klang im Projekt.");
+        sample = { asset: (await member(s.file)).id, root: s.root, cents, name: String(s.name || "").slice(0, 80) };
+      }
+      if (instrument === M.CUSTOM && !sample) throw new Error("Ungültiger eigener Klang im Projekt.");
       const track = M.makeTrack({
         name: String(entry.name || "Spur"), role: entry.role, gain: Number(entry.gain) || 0,
         mute: Boolean(entry.mute), solo: Boolean(entry.solo), channels: Math.min(2, channels),
         clips: instrument ? [] : clips, instrument, bpm: Number(entry.bpm) || 120,
-        timbre: Array.isArray(entry.timbre) ? entry.timbre.slice(0, 3) : M.DEFAULT_TIMBRE.slice(), notes, extra,
+        timbre: Array.isArray(entry.timbre) ? entry.timbre.slice(0, 3) : M.DEFAULT_TIMBRE.slice(), notes, extra, sample,
       });
       const frames = blocks.map(([lo, hi]) => ({ asset: null, start: 0, stop: hi - lo, offset: lo, name: "" }));
       tracks.push(instrument ? M.withContent(track, frames, notes) : track);
@@ -258,15 +270,20 @@
   }
 
   function saveSongstudio(tracks, assets) {
-    const files = [], members = new Map(), entries = [];
+    const files = [], members = new Map(), sounds = new Map(), entries = [];
     for (const t of tracks) {
       const entry = Object.assign({}, t.extra, { name: t.name, role: t.role, gain: t.gain, mute: t.mute, solo: t.solo, channels: t.channels });
       entry.clips = [];
       if (t.instrument) {
         Object.assign(entry, { instrument: t.instrument, bpm: t.bpm, timbre: t.timbre, notes: t.notes });
-        // Moved or split note clips need Spurwerk 0.5.5. Untouched ones stay readable for 0.5.0.
+        // Moved or split note clips need Songstudio 0.5.5. Untouched ones stay readable for 0.5.0.
         const blocks = t.clips.map(c => [c.offset, M.clipEnd(c)]);
         if (JSON.stringify(blocks) !== JSON.stringify(M.noteBlocks(t.notes, [], M.barOf(t)))) entry.blocks = blocks;
+        if (t.instrument === M.CUSTOM && t.sample) {
+          // Imported sounds need Songstudio 0.6.0.
+          if (!sounds.has(t.sample.asset)) sounds.set(t.sample.asset, "klaenge/" + sounds.size + ".wav");
+          entry.sample = { file: sounds.get(t.sample.asset), root: t.sample.root, cents: t.sample.cents || 0, name: t.sample.name || "" };
+        }
       } else {
         for (const c of t.clips) {
           if (!members.has(c.asset)) members.set(c.asset, "spuren/" + members.size + ".wav");
@@ -275,11 +292,11 @@
       }
       entries.push(entry);
     }
-    for (const [id, member] of members) {
+    for (const [id, member] of [...members, ...sounds]) {
       const asset = assets.get(id);
       files.push({ name: member, data: encodeWav(asset.channels, RATE, "float") });
     }
-    const version = entries.some(e => e.blocks) ? 8 : tracks.some(t => t.instrument) ? 7 : 5;
+    const version = sounds.size ? 9 : entries.some(e => e.blocks) ? 8 : tracks.some(t => t.instrument) ? 7 : 5;
     files.push({ name: "projekt.json", data: new TextEncoder().encode(JSON.stringify({ version, tracks: entries })) });
     return writeZip(files);
   }

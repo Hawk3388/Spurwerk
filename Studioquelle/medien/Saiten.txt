@@ -7,7 +7,7 @@ https://freepats.zenvoid.org/ElectricGuitar/clean-electric-bass.html
 Roberto – Spanish classical guitar (2019-06-18)
 https://freepats.zenvoid.org/Guitar/acoustic-guitar.html
 
-Für Spurwerk wurden die Aufnahmen auf Mono gebracht, am Einsatz gekürzt,
+Für Songstudio wurden die Aufnahmen auf Mono gebracht, am Einsatz gekürzt,
 als FLAC kodiert und mit einer Zuordnung für Tonhöhe und Pegel versehen.
 Abgleich.json ergänzt Startpunkt, Stimmung und Pegel aus eigener Messung.
-In sich verstimmte Aufnahmen ohne Eintrag ersetzt Spurwerk durch die nächste Taste.
+In sich verstimmte Aufnahmen ohne Eintrag ersetzt Songstudio durch die nächste Taste.

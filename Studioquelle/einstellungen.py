@@ -1,4 +1,4 @@
-"""Spurwerk preferences and update dialog."""
+"""Songstudio preferences and update dialog."""
 from pathlib import Path
 import json
 from sounddevice import PortAudioError
@@ -91,9 +91,9 @@ class Settings(Window):
         title.pack(fill="x")
         self.cover = tk.PhotoImage(file=Path(__file__).with_name("medien") / "session.png").subsample(3)
         tk.Label(title, image=self.cover, bg=PAPER, bd=0).pack(side="left", padx=(0, 14))
-        label(title, "Spurwerk", 15, INK, True).pack(anchor="w")
+        label(title, "Songstudio", 15, INK, True).pack(anchor="w")
         label(title, f"Version {VERSION}  ·  Windows x64", 10, SOFT).pack(anchor="w")
-        self.status = label(card, "Suche nach einer neuen Version von Spurwerk.", 10, LIGHT)
+        self.status = label(card, "Suche nach einer neuen Version von Songstudio.", 10, LIGHT)
         self.status.configure(width=53, height=3, wraplength=410, justify="left")
         self.status.pack(fill="x", pady=(16, 10))
         ttk.Style(self).configure("Update.Horizontal.TProgressbar", background=ACCENT,
@@ -184,11 +184,11 @@ class Settings(Window):
             return
         self.available = update
         if update is None:
-            self.status.config(text="Spurwerk ist auf dem neuesten Stand.")
+            self.status.config(text="Songstudio ist auf dem neuesten Stand.")
             self.action.config(text="Erneut prüfen")
         else:
             self.status.config(text=f"Version {update.version} ist verfügbar ({update.size/1e6:.1f} MB). "
-                                    "Spurwerk wird installiert und anschließend neu gestartet.")
+                                    "Songstudio wird installiert und anschließend neu gestartet.")
             self.action.config(text="Update installieren")
 
     def downloaded(self, path):

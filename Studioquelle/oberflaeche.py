@@ -227,7 +227,7 @@ class Compare(tk.Frame):
 
 
 class Window(tk.Toplevel):
-    """Every Spurwerk dialog: own title row, no system frame, always above its parent."""
+    """Every Songstudio dialog: own title row, no system frame, always above its parent."""
     def __init__(self, root, title, closable=True):
         super().__init__(root, bg=EDGE, padx=1, pady=1)
         self.withdraw()

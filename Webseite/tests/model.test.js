@@ -134,3 +134,40 @@ test("note clips split, move, grow and save like audio clips", async () => {
     assert.strictEqual(json.version, version);
   }
 });
+
+test("own sound is trimmed, tuned and saved as version 9", async () => {
+  const R = M.RATE, hz = 220 * Math.pow(2, 30 / 1200);
+  const raw = new Float32Array(2000 + R * .6 + 9000);
+  for (let i = 0; i < R * .6; i++) raw[2000 + i] = Math.sin(2 * Math.PI * hz * i / R) * Math.exp(-3 * i / R);
+  const prepared = M.prepareSample([raw, raw.map(x => x / 2)]);
+  assert.deepStrictEqual([prepared.root, prepared.cents >= 25 && prepared.cents <= 35], [57, true]);
+  assert.ok(prepared.channels[0].length < raw.length - 9000);
+  assert.ok(Math.abs(Math.max(...prepared.channels[0].map(Math.abs)) - .7) < 1e-3);
+  assert.throws(() => M.prepareSample([new Float32Array(R)]), /stumm/);
+  let seed = 7;
+  const noise = new Float32Array(R / 4).map(() => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed / 0x3fffffff - 1; });
+  assert.strictEqual(M.prepareSample([noise]).root, 60);
+
+  const asset = F.makeAsset(prepared.channels);
+  const sample = { asset: asset.id, root: 57, cents: prepared.cents, name: "Chop" };
+  const own = M.withContent(M.makeTrack({ name: "Chop", role: "Keyboard", instrument: M.CUSTOM, sample }), [], [[0, R, 57, 96]]);
+  const piano = Object.assign({}, own, { name: "Piano", instrument: "E-Piano" });
+  assert.deepStrictEqual(M.assetIds(own), [asset.id]);
+  const assets = new Map([[asset.id, asset]]);
+  const parts = F.saveSongstudio([own, Object.assign({}, own, { name: "Kopie" }), piano], assets);
+  const bytes = Buffer.concat(parts.map(p => Buffer.from(p.buffer, p.byteOffset, p.byteLength)));
+  const zip = F.readZip(bytes);
+  const json = JSON.parse(Buffer.from(await F.unzip(bytes, zip.get("projekt.json"))).toString());
+  assert.strictEqual(json.version, 9);
+  assert.deepStrictEqual(json.tracks[0].sample, { file: "klaenge/0.wav", root: 57, cents: prepared.cents, name: "Chop" });
+  assert.strictEqual(json.tracks[1].sample.file, "klaenge/0.wav");
+  assert.strictEqual(json.tracks[2].sample, undefined);
+  const loaded = await F.loadSongstudio(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length), () => assert.fail());
+  const back = loaded.tracks[0];
+  assert.strictEqual(back.instrument, M.CUSTOM);
+  assert.deepStrictEqual([back.sample.root, back.sample.cents, back.sample.name], [57, prepared.cents, "Chop"]);
+  assert.strictEqual(back.sample.asset, loaded.tracks[1].sample.asset);
+  assert.deepStrictEqual(Array.from(loaded.assets.get(back.sample.asset).channels[0].slice(0, 50)), Array.from(prepared.channels[0].slice(0, 50)));
+  assert.deepStrictEqual(back.notes, own.notes);
+  assert.strictEqual(loaded.tracks[2].sample, null);
+});

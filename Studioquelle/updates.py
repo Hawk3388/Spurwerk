@@ -1,4 +1,4 @@
-"""Manual, per-user updates from the stable Spurwerk release channel."""
+"""Manual, per-user updates from the stable Songstudio release channel."""
 from dataclasses import dataclass
 import hashlib
 import http.client
@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 from urllib.error import HTTPError
@@ -15,11 +16,37 @@ from urllib.request import build_opener, HTTPRedirectHandler, Request
 from version import VERSION
 
 
-REPOSITORY = "Hawk3388/Spurwerk"
+REPOSITORY = "Hawk3388/Songstudio"
 LATEST = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
-INSTALLER = "Spurwerk-Setup.exe"
-APP_DATA = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Spurwerk"
+INSTALLER = "Songstudio-Setup.exe"
+APP_DATA = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Songstudio"
 UPDATE_DIR = APP_DATA / "Updates"
+# Up to 0.5.5 the app was called Spurwerk and kept its settings here.
+OLD_APP_DATA = APP_DATA.with_name("Spurwerk")
+SETTINGS = ("exportformat.txt", "audio.json")
+
+
+def adopt_old_settings():
+    """Carry the Spurwerk settings over once and drop its leftover setups."""
+    for name in SETTINGS:
+        old, new = OLD_APP_DATA / name, APP_DATA / name
+        try:
+            if old.is_file() and not new.exists():
+                APP_DATA.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(old, new)
+            old.unlink(missing_ok=True)
+        except OSError:
+            pass
+    for setup in (OLD_APP_DATA / "Updates").glob("Spurwerk-Setup-*.exe"):
+        try:
+            setup.unlink()
+        except OSError:
+            pass  # The installer may still be exiting on the first launch.
+    for folder in (OLD_APP_DATA / "Updates", OLD_APP_DATA):
+        try:
+            folder.rmdir()
+        except OSError:
+            pass  # Not empty or already gone.
 
 
 @dataclass(frozen=True)
@@ -34,7 +61,7 @@ class Update:
 
     @property
     def path(self):
-        return UPDATE_DIR / f"Spurwerk-Setup-{self.version}.exe"
+        return UPDATE_DIR / f"Songstudio-Setup-{self.version}.exe"
 
 
 class GitHubRedirect(HTTPRedirectHandler):
@@ -49,7 +76,7 @@ class GitHubRedirect(HTTPRedirectHandler):
 
 
 def _open(url):
-    request = Request(url, headers={"User-Agent": f"Spurwerk/{VERSION}"})
+    request = Request(url, headers={"User-Agent": f"Songstudio/{VERSION}"})
     try:
         return build_opener(GitHubRedirect).open(request, timeout=20)
     except HTTPError as exc:
@@ -111,22 +138,23 @@ def install(update):
     with update.path.open("rb") as file:
         if hashlib.file_digest(file, "sha256").hexdigest() != update.checksum:
             raise ValueError("Das Setup wurde verändert. Bitte erneut herunterladen.")
-    subprocess.Popen([str(update.path), "/SILENT", "/NORESTART", "/SPURWERKUPDATE=1"],
+    subprocess.Popen([str(update.path), "/SILENT", "/NORESTART", "/SONGSTUDIOUPDATE=1"],
                      cwd=UPDATE_DIR, env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"})
 
 
 def remove_installed_setup():
     try:
-        (UPDATE_DIR / f"Spurwerk-Setup-{VERSION}.exe").unlink(missing_ok=True)
+        (UPDATE_DIR / f"Songstudio-Setup-{VERSION}.exe").unlink(missing_ok=True)
     except OSError:
         pass  # The installer may still be exiting on the first launch.
+    adopt_old_settings()
 
 
 def error_message(exc):
     if isinstance(exc, (OSError, http.client.HTTPException)):
         if isinstance(exc, (PermissionError, FileNotFoundError)):
-            return "Spurwerk kann das Setup nicht speichern oder starten. Prüfe die Zugriffsrechte."
+            return "Songstudio kann das Setup nicht speichern oder starten. Prüfe die Zugriffsrechte."
         return "Das Update ist gerade nicht erreichbar. Prüfe die Verbindung und versuche es erneut."
     if isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError):
         return str(exc)
-    return "Spurwerk konnte die Updateinformationen nicht lesen."
+    return "Songstudio konnte die Updateinformationen nicht lesen."

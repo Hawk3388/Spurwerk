@@ -24,12 +24,12 @@ class UpdateTests(unittest.TestCase):
     def test_numeric_version_order_and_fixed_installer_url(self):
         asset = dict(name=updates.INSTALLER, size=len(self.payload), digest="sha256:" + self.checksum,
                      state="uploaded", browser_download_url="https://example.invalid/other.exe")
-        release = dict(tag_name="v0.10.0", assets=[dict(name="Spurwerk.exe"), asset])
+        release = dict(tag_name="v0.10.0", assets=[dict(name="Songstudio.exe"), asset])
         for current, expected in (("0.9.9", self.update), ("0.10.0", None), ("1.0.0", None)):
             self.network.return_value = io.BytesIO(json.dumps(release).encode())
             self.assertEqual(updates.check_update(current), expected)
         self.assertEqual(self.update.url,
-                         "https://github.com/Hawk3388/Spurwerk/releases/download/v0.10.0/Spurwerk-Setup.exe")
+                         "https://github.com/Hawk3388/Songstudio/releases/download/v0.10.0/Songstudio-Setup.exe")
         asset.pop("digest")
         self.network.return_value = io.BytesIO(json.dumps(release).encode())
         with self.assertRaises(ValueError):
@@ -54,8 +54,24 @@ class UpdateTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), self.payload)
         updates.install(self.update)
         self.assertEqual(run.call_args.args[0][0], str(path))
-        self.assertIn("/SPURWERKUPDATE=1", run.call_args.args[0])
+        self.assertIn("/SONGSTUDIOUPDATE=1", run.call_args.args[0])
         path.write_bytes(b"changed")
         with self.assertRaises(ValueError):
             updates.install(self.update)
         run.assert_called_once()
+
+    def test_settings_move_over_from_spurwerk(self):
+        root = Path(self.directory)
+        old, new = root / "Spurwerk", root / "Songstudio"
+        (old / "Updates").mkdir(parents=True)
+        (old / "audio.json").write_text('{"input": "Mikro"}', encoding="utf-8")
+        (old / "exportformat.txt").write_text(".mp3", encoding="utf-8")
+        (old / "Updates" / "Spurwerk-Setup-0.5.5.exe").write_bytes(b"setup")
+        new.mkdir()
+        (new / "exportformat.txt").write_text(".wav", encoding="utf-8")
+        with patch.object(updates, "APP_DATA", new), patch.object(updates, "OLD_APP_DATA", old):
+            updates.adopt_old_settings()
+            updates.adopt_old_settings()
+        self.assertEqual((new / "audio.json").read_text(encoding="utf-8"), '{"input": "Mikro"}')
+        self.assertEqual((new / "exportformat.txt").read_text(encoding="utf-8"), ".wav")
+        self.assertFalse(old.exists())

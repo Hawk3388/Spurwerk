@@ -1,6 +1,7 @@
 """Editable notes in project samples and a small polyphonic synthesizer."""
 from bisect import bisect_right
 from dataclasses import dataclass, replace
+from fractions import Fraction
 from functools import lru_cache
 
 import numpy as np
@@ -13,6 +14,10 @@ from pegel import RATE
 
 BASSES = ("Bass", "808", "E-Bass", "Pick-Bass")
 SOUNDS = BASSES + ("E-Piano", "Wurli", "Gitarre", "Pluck", "Fläche")
+# An imported snippet played at any pitch. The track keeps the audio as a Sample.
+CUSTOM = "Eigener Klang"
+INSTRUMENTS = SOUNDS + (CUSTOM,)
+SAMPLE_SECONDS = 20
 DEFAULT_TIMBRE = (55, 40, 22)
 LOW, HIGH = 24, 96
 NAMES = ("C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "B", "H")
@@ -106,6 +111,94 @@ def note_blocks(notes, blocks, bar):
     return [(lo, hi, tuple(sorted(group))) for lo, hi, group in merged]
 
 
+@dataclass(frozen=True, eq=False)
+class Sample:
+    """An imported sound. Played unchanged at root plus cents, resampled for other pitches."""
+    samples: np.ndarray
+    root: int = 60
+    cents: int = 0
+    name: str = ""
+
+    def __post_init__(self):
+        x = np.asarray(self.samples, dtype=np.float32)
+        if x.ndim != 2 or x.shape[1] not in (1, 2) or not len(x):
+            raise ValueError("Der eigene Klang braucht eine Mono- oder Stereoaufnahme.")
+        if len(x) > RATE*SAMPLE_SECONDS:
+            raise ValueError(f"Bitte einen kurzen Klang bis {SAMPLE_SECONDS} Sekunden wählen.")
+        if not np.isfinite(x).all():
+            raise ValueError("Der eigene Klang enthält ungültige Samples.")
+        if (type(self.root) is not int or not LOW <= self.root <= HIGH
+                or type(self.cents) is not int or not -50 <= self.cents <= 50):
+            raise ValueError("Ungültiger Grundton für den eigenen Klang.")
+        x = np.ascontiguousarray(x)
+        x.flags.writeable = False
+        object.__setattr__(self, "samples", x)
+        object.__setattr__(self, "name", str(self.name)[:80])
+
+    @classmethod
+    def imported(cls, samples, name=""):
+        """Trim silence, level the peak and find the root note of a fresh import."""
+        x = np.asarray(samples, dtype=np.float32)
+        if x.ndim != 2 or not len(x):
+            raise ValueError("Der eigene Klang braucht eine Mono- oder Stereoaufnahme.")
+        level = np.abs(x).max(axis=1)
+        peak = float(level.max()) if np.isfinite(level).all() else 0
+        if peak < 1e-4:
+            raise ValueError("Die Datei ist stumm. Bitte einen hörbaren Klang wählen.")
+        loud = np.flatnonzero(level > peak*10**(-50/20))
+        lead = round(.002*RATE)
+        x = x[max(0, loud[0]-lead):loud[-1]+1]
+        if len(x) > RATE*SAMPLE_SECONDS:
+            raise ValueError(f"Bitte einen kurzen Klang bis {SAMPLE_SECONDS} Sekunden wählen.")
+        x = x * (.7/peak)
+        fade = min(len(x), round(.004*RATE))
+        x[len(x)-fade:] *= np.linspace(1, 0, fade, dtype=np.float32)[:, None]
+        root, cents = detect_root(x)
+        return cls(x, root, cents, name)
+
+
+def detect_root(samples):
+    """The steady pitch of a snippet as (MIDI note, cents). Unpitched sounds count as C4."""
+    if len(samples) < RATE//20:
+        return 60, 0
+    import melodie
+    hz, error, voiced = melodie.analyse_pitch(melodie.mono(samples).astype(np.float64))
+    if voiced.sum() < 5:
+        return 60, 0
+    midi = 69 + 12*np.log2(hz[voiced]/440)
+    weight = np.maximum(.21 - error[voiced], .01)
+    order = np.argsort(midi)
+    middle = np.searchsorted(np.cumsum(weight[order]), weight.sum()/2)
+    exact = float(np.clip(midi[order][min(middle, len(order)-1)], LOW, HIGH))
+    root = int(round(exact))
+    return root, int(np.clip(round((exact-root)*100), -50, 50))
+
+
+@lru_cache(maxsize=96)
+def _pitched(sample, pitch):
+    """The whole sample at another pitch, resampled with a polyphase filter."""
+    speed = 2**((pitch-sample.root-sample.cents/100)/12)
+    if abs(speed-1) < 1e-4:
+        return sample.samples
+    step = Fraction(1/speed).limit_denominator(1200)
+    out = signal.resample_poly(sample.samples, step.numerator, step.denominator, axis=0)
+    out = np.ascontiguousarray(out, dtype=np.float32)
+    out.flags.writeable = False
+    return out
+
+
+def _sampled(sample, pitch, frames, brightness):
+    played = _pitched(sample, pitch)
+    body = np.zeros((frames, played.shape[1]), np.float32)
+    body[:min(frames, len(played))] = played[:frames]
+    if brightness != 55:
+        gain = 10**((brightness-55)*.18/20)
+        pole = np.exp(-2*np.pi*1500/RATE)
+        low = signal.lfilter([1-pole], [1, -pole], body, axis=0)
+        body = low + (body-low)*gain
+    return body, .001
+
+
 def tone(sound, pitch, frames, velocity=96, brightness=55, release=0):
     """Render a single dry voice as (frames, channels), including its release."""
     if frames-release > RATE*120:
@@ -131,7 +224,9 @@ def _recorded(sound, pitch, frames, velocity, brightness):
 
 
 def _voice(sound, pitch, frames, velocity, brightness, release):
-    if sound in synth.SOUNDS:
+    if isinstance(sound, Sample):
+        body, attack = _sampled(sound,pitch,frames,brightness)
+    elif sound in synth.SOUNDS:
         body, attack = synth.voice(sound,pitch,frames,velocity,brightness)
     elif sound in sampler.MODELS:
         body, attack = _recorded(sound,pitch,frames,velocity,brightness)

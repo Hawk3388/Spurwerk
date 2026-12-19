@@ -96,7 +96,7 @@ def decode_catalog(dictionary, document):
                     read(4)  # stored display precision
         else:
             raise ValueError(f"Unbekannter Katalogeintrag {kind} an Byte {stream.tell()-1}. "
-                             "Bitte prüfe, ob die Datei vollständig und Spurwerk aktuell ist.")
+                             "Bitte prüfe, ob die Datei vollständig und Songstudio aktuell ist.")
     if elements or scopes or root is None or root.tag != "project":
         raise ValueError("Unvollständiger Projektkatalog")
     return root

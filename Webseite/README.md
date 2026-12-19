@@ -1,6 +1,6 @@
-# Spurwerk Web
+# Songstudio Web
 
-Spurwerk im Browser, ohne Installation. Die Oberfläche entspricht der Desktop-App: oben eine Leiste mit **Datei**, **Bearbeiten**, Transport und **Spur hinzufügen**, in der Mitte die Spuren, rechts die Einstellungen der gewählten Spur.
+Songstudio im Browser, ohne Installation. Die Oberfläche entspricht der Desktop-App: oben eine Leiste mit **Datei**, **Bearbeiten**, Transport und **Spur hinzufügen**, in der Mitte die Spuren, rechts die Einstellungen der gewählten Spur.
 
 **Alles bleibt auf dem eigenen Gerät.** Audiodateien und Aufnahmen werden im Browser verarbeitet und nur dort gespeichert (IndexedDB). Die Seite schickt nichts an einen Server. Nach dem Schließen und erneuten Öffnen ist der letzte Song wieder da. Mit **Datei → Projekt speichern** lädst du ihn als `.songstudio` herunter.
 
@@ -9,7 +9,7 @@ Spurwerk im Browser, ohne Installation. Die Oberfläche entspricht der Desktop-A
 - Audiodateien laden: WAV, MP3, FLAC, OGG und alles, was der Browser abspielen kann. Du kannst Dateien auch einfach ins Fenster ziehen.
 - Mikrofon oder Keyboard aufnehmen. **Aufnehmen** legt eine neue Spur an und zeigt die Aufnahme live.
 - Schneiden wie in der Desktop-App: Bereich markieren, Strg+C, an die Zielstelle klicken, Strg+V. Dazu Ausschneiden, Teilen (Strg+I), Duplizieren (Strg+D), Löschen mit und ohne Lücke, Clips verschieben, Rückgängig.
-- Bass- und Melodiespuren in der Piano-Roll mit allen neun Klängen der Desktop-App. In der Übersicht liegen die Noten in Notenclips, die du wie Audioclips markierst, verschiebst, kopierst und teilst.
+- Bass- und Melodiespuren in der Piano-Roll mit allen neun Klängen der Desktop-App. Über **Eigener Klang …** wird ein kurzer Sound zum Instrument, das du auf allen Tasten spielst. Der Grundton wird erkannt und lässt sich einstellen. In der Übersicht liegen die Noten in Notenclips, die du wie Audioclips markierst, verschiebst, kopierst und teilst.
 - Lautstärke, Stumm, Solo, Loop und Zoom.
 - Export als WAV (24 Bit). Die Melodievorlage kommt nicht in den Export.
 - `.songstudio`-Projekte öffnen und speichern, in beide Richtungen mit der Desktop-App. Desktop-Einstellungen wie Auto-Tune-Stärke, Hall oder Chor bleiben beim Speichern im Web erhalten.

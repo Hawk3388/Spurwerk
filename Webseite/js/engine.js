@@ -6,7 +6,7 @@
   const dbToGain = db => Math.pow(10, db / 20);
 
   const WORKLET = `
-class SpurwerkRecorder extends AudioWorkletProcessor {
+class SongstudioRecorder extends AudioWorkletProcessor {
   constructor() {
     super();
     this.on = true; this.parts = []; this.size = 0; this.time = 0;
@@ -40,7 +40,7 @@ class SpurwerkRecorder extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor("spurwerk-recorder", SpurwerkRecorder);`;
+registerProcessor("songstudio-recorder", SongstudioRecorder);`;
 
   class Engine {
     constructor() {
@@ -292,7 +292,7 @@ registerProcessor("spurwerk-recorder", SpurwerkRecorder);`;
           this.worklet = ctx.audioWorklet.addModule(url);
         }
         await this.worklet;
-        const node = new AudioWorkletNode(ctx, "spurwerk-recorder", {
+        const node = new AudioWorkletNode(ctx, "songstudio-recorder", {
           numberOfInputs: 1, numberOfOutputs: 1, channelCount: Math.max(1, channels), channelCountMode: "explicit",
         });
         node.port.onmessage = e => take(e.data);

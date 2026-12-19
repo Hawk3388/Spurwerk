@@ -1,20 +1,20 @@
-# Spurwerk
+# Songstudio
 
-Spurwerk ist ein Mehrspur-Editor für Windows. Du kannst Mikrofon oder Keyboard aufnehmen, Clips schneiden und Gesang auf ein Instrumental abstimmen. Der Automix kann eine separate Originalstimme als Melodie- und Klangvorlage verwenden.
+Songstudio ist ein Mehrspur-Editor für Windows. Du kannst Mikrofon oder Keyboard aufnehmen, Clips schneiden und Gesang auf ein Instrumental abstimmen. Der Automix kann eine separate Originalstimme als Melodie- und Klangvorlage verwenden. Bis Version 0.5.5 hieß Songstudio noch Spurwerk.
 
 ## Download
 
-Lade **Spurwerk-Setup.exe** für Windows x64 herunter. Der Installer richtet Spurwerk für dein Windows-Konto ein und legt auf Wunsch eine Desktop-Verknüpfung an. Als portable Ausgabe steht **Spurwerk.exe** bereit. Beide enthalten Python, FFmpeg und die Audio-Laufzeit. [Windows-Installer](https://github.com/Hawk3388/Spurwerk/releases/latest/download/Spurwerk-Setup.exe) · [Alle Downloads](https://github.com/Hawk3388/Spurwerk/releases/latest)
+Lade **Songstudio-Setup.exe** für Windows x64 herunter. Der Installer richtet Songstudio für dein Windows-Konto ein und legt auf Wunsch eine Desktop-Verknüpfung an. Als portable Ausgabe steht **Songstudio.exe** bereit. Beide enthalten Python, FFmpeg und die Audio-Laufzeit. [Windows-Installer](https://github.com/Hawk3388/Songstudio/releases/latest/download/Songstudio-Setup.exe) · [Alle Downloads](https://github.com/Hawk3388/Songstudio/releases/latest)
 
-Öffne **Datei → Einstellungen** oder mit **Strg+,**. Über **Nach Updates suchen** prüfst du die aktuelle stabile GitHub-Version. **Update installieren** lädt das Setup, vergleicht Größe und SHA-256-Prüfsumme und startet Spurwerk nach der Installation neu. Bei offenen Änderungen kannst du vorher speichern oder abbrechen. Auch aus der portablen Ausgabe startet das Update eine Installation für dein Windows-Konto.
+Öffne **Datei → Einstellungen** oder mit **Strg+,**. Über **Nach Updates suchen** prüfst du die aktuelle stabile GitHub-Version. **Update installieren** lädt das Setup, vergleicht Größe und SHA-256-Prüfsumme und startet Songstudio nach der Installation neu. Bei offenen Änderungen kannst du vorher speichern oder abbrechen. Auch aus der portablen Ausgabe startet das Update eine Installation für dein Windows-Konto.
 
-Über **Projekt öffnen** (Strg+O) lädst du Audacity-Projekte (`.aup4`, `.aup3`, `.aup`) oder eigene `.songstudio`-Projekte. Über **Spur hinzufügen** lädst du Instrumental, Gesang, Keyboard oder Melodievorlage, startest eine Aufnahme oder legst eine Notenspur an. Beim Exportieren als WAV oder MP3 verarbeitet Spurwerk die erkannten Gesangstakes. [Schnellstart und Tastenkürzel](Schnellstart.txt)
+Über **Projekt öffnen** (Strg+O) lädst du Audacity-Projekte (`.aup4`, `.aup3`, `.aup`) oder eigene `.songstudio`-Projekte. Über **Spur hinzufügen** lädst du Instrumental, Gesang, Keyboard oder Melodievorlage, startest eine Aufnahme oder legst eine Notenspur an. Beim Exportieren als WAV oder MP3 verarbeitet Songstudio die erkannten Gesangstakes. [Schnellstart und Tastenkürzel](Schnellstart.txt)
 
 ## Aufnehmen, kopieren und einfügen
 
 **Aufnehmen** (R) legt eine neue Gesangsspur an und hebt sie während der Aufnahme rot hervor. Ist bereits eine Gesangs- oder Keyboardspur ausgewählt, landet die Aufnahme dort. Den Eingang wählst du über **Spur hinzufügen → Mikrofon oder Keyboard …**.
 
-Markiere einen Bereich, kopiere ihn mit **Strg+C**, klicke an die Zielstelle und füge ihn mit **Strg+V** ein. Ohne neue Zielstelle setzt Spurwerk die Kopie direkt hinter das Original. Ein Klick unter die letzte Spur fügt auf einer neuen Spur ein. Noten und Aufnahmen bleiben immer auf getrennten Spuren.
+Markiere einen Bereich, kopiere ihn mit **Strg+C**, klicke an die Zielstelle und füge ihn mit **Strg+V** ein. Ohne neue Zielstelle setzt Songstudio die Kopie direkt hinter das Original. Ein Klick unter die letzte Spur fügt auf einer neuen Spur ein. Noten und Aufnahmen bleiben immer auf getrennten Spuren.
 
 ## Bass und Melodie schreiben
 
@@ -24,15 +24,19 @@ Wähle auf der Startseite **Notenspur erstellen** oder im Projekt **Spur hinzuf�
 - Ziehe einen Balken zum Verschieben. Ziehe seinen linken Rand für den Anfang oder den rechten Rand für das Ende. Rechtsklick löscht eine Note. Ziehe mit der rechten Maustaste über mehrere Noten, um sie in einem Schritt zu löschen.
 - Mit **Auswählen** oben ziehst du einen Rahmen um mehrere Noten. Im Modus **Zeichnen** geht das mit gedrückter Umschalttaste. Mit Strg kommt der Rahmen zur Auswahl dazu. Umschalt+Klick oder Strg+Klick nimmt eine Note dazu oder heraus. Ziehe eine markierte Note, um alle gemeinsam zu verschieben. Ein Rand ändert die Länge aller markierten Noten. Ein einfacher Klick auf eine markierte Note behält nur diese. Mit Strg+D wiederholst du die Auswahl direkt dahinter.
 - Die Leertaste spielt alle hörbaren Spuren zusammen. Ziehe oben auf der Taktleiste einen Bereich auf und aktiviere **Loop** mit **L**. Mit **Alle Spuren** kehrst du zur Übersicht zurück. Ein Doppelklick in die Notenspur oder **Noten bearbeiten** rechts öffnet sie wieder.
-- In der Übersicht bearbeitest du Notenspuren wie Aufnahmen. Die Noten liegen dort in Notenclips. Ein Klick auf den Clipnamen markiert den Clip, Ziehen am Namen verschiebt ihn. Kopieren, Einfügen, Teilen, Duplizieren und Löschen funktionieren wie bei Audioclips. Neue Noten außerhalb der Clips bekommen in der Piano-Roll einen eigenen Clip. Projekte mit verschobenen oder geteilten Notenclips brauchen mindestens Spurwerk 0.5.5.
+- In der Übersicht bearbeitest du Notenspuren wie Aufnahmen. Die Noten liegen dort in Notenclips. Ein Klick auf den Clipnamen markiert den Clip, Ziehen am Namen verschiebt ihn. Kopieren, Einfügen, Teilen, Duplizieren und Löschen funktionieren wie bei Audioclips. Neue Noten außerhalb der Clips bekommen in der Piano-Roll einen eigenen Clip. Projekte mit verschobenen oder geteilten Notenclips brauchen mindestens Songstudio 0.5.5.
 
 **Bass** ist ein runder, gehaltener Synthbass. **808** beginnt mit einem kurzen Tonhöhenabfall und klingt danach langsam aus. Beide erzeugen den Ton ohne Saitenaufnahmen. Für gezupfte Töne wähle **E-Bass**, für einen Plektrumanschlag **Pick-Bass**. Auch bestehende Spuren mit dem Klang „Bass“ spielen ab Version 0.5.1 mit dem Synthbass. Für den gezupften Klang aus 0.5.0 wähle „E-Bass“. Projekte mit „808“ oder „E-Bass“ brauchen mindestens 0.5.1.
 
 Für Melodien gibt es E-Piano, Wurli, Gitarre, Pluck und Fläche. **Pluck** ist ein kurzer, breiter Synthesizerton mit hellem Anschlag. **Fläche** schwillt an und eignet sich für lange Akkorde. Bei den Synthesizerklängen öffnen Brillanz und Anschlag das Filter: Höhere Werte klingen heller und schärfer. Über **Formen** regelst du Brillanz, Ausklang und Raum pro Spur. **Anschlag** bestimmt die Stärke der ausgewählten und der nächsten Noten. Beim E-Piano und Wurli wechseln je nach Anschlag die Aufnahmen. Beginne für eine ruhigere Melodie mit „Leise“ und betone einzelne Noten mit „Normal“ oder „Kräftig“.
 
+### Eigener Klang
+
+Mit **Spur hinzufügen → Eigener Klang …** lädst du einen kurzen Sound bis 20 Sekunden als Instrument, zum Beispiel einen Vocal-Chop, einen Synthton oder ein Geräusch. In der Piano-Roll spielst du ihn dann auf allen Tasten wie mit einem Sampler. Höhere Töne spielen ihn schneller ab, tiefere langsamer. Songstudio schneidet Stille am Anfang und Ende ab, gleicht die Lautstärke an und erkennt den Grundton samt Feinstimmung. Auf dieser Taste klingt der Sound unverändert. Liegt die Erkennung daneben, stellst du den **Grundton** rechts in den Spureinstellungen ein. Geräusche ohne klare Tonhöhe liegen auf C4. Bei einer bestehenden Notenspur wählst du **Eigenen Klang laden …** rechts oder **Klang → Klang laden …** in der Piano-Roll. Eine Note spielt den Sound höchstens bis zu ihrem Ende plus Ausklang. Brillanz, Ausklang und Raum wirken wie bei den anderen Klängen. Der Sound wird im Projekt mitgespeichert. Solche Projekte brauchen mindestens Songstudio 0.6.0.
+
 Markiere eine Passage mit **Auswählen** oder mit Umschalt und einem Rahmen im freien Raster. Die Pfeiltasten verschieben die Auswahl, Umschalt+↑ oder Umschalt+↓ versetzt sie um eine Oktave. Die Position der Noten bleibt beim Ändern des Ausklangs erhalten.
 
-Alle Notenspuren verwenden denselben 4/4-Takt und starten bei 120 BPM. Stelle das Tempo passend zu deinem Beat ein. Aufnahmen und importierte Audiodateien behalten ihre Position und Geschwindigkeit. Speichere als `.songstudio`, damit die Noten bearbeitbar bleiben. Ältere Projekte verwenden beim Öffnen die neuen Klänge. Neu gespeicherte Projekte mit Notenspuren benötigen mindestens Spurwerk 0.5.0. WAV und MP3 enthalten den fertigen Mix.
+Alle Notenspuren verwenden denselben 4/4-Takt und starten bei 120 BPM. Stelle das Tempo passend zu deinem Beat ein. Aufnahmen und importierte Audiodateien behalten ihre Position und Geschwindigkeit. Speichere als `.songstudio`, damit die Noten bearbeitbar bleiben. Ältere Projekte verwenden beim Öffnen die neuen Klänge. Neu gespeicherte Projekte mit Notenspuren benötigen mindestens Songstudio 0.5.0. WAV und MP3 enthalten den fertigen Mix.
 
 ### Instrumentenaufnahmen
 
@@ -44,7 +48,7 @@ Startpunkt, Stimmung und Pegel jeder Aufnahme stehen in `Studioquelle/medien/Abg
 
 ## Stimme und Effekte
 
-Beim Laden oder Aufnehmen von Gesang passt Spurwerk den Pegel jedes Takes an die gleichzeitig spielende Musik an. Die Originalaufnahme bleibt erhalten. **Auto-Pegel · Korrektur** regelt die Lautstärke relativ zum automatischen Vorschlag. Über **Stimme → Mehr → Pegel zur Musik** kannst du den Abgleich ausschalten.
+Beim Laden oder Aufnehmen von Gesang passt Songstudio den Pegel jedes Takes an die gleichzeitig spielende Musik an. Die Originalaufnahme bleibt erhalten. **Auto-Pegel · Korrektur** regelt die Lautstärke relativ zum automatischen Vorschlag. Über **Stimme → Mehr → Pegel zur Musik** kannst du den Abgleich ausschalten.
 
 Wähle die Gesangsspur und starte unter **Stimme** mit **Natürlich**. Unter **Mehr** findest du die Tonart, die Melodievorlage und weitere Klangregler. Markiere einen Refrain und aktiviere **Loop** mit **L**. Der Regler **Original / Auto-Tune** unten macht die Bearbeitung beim Abspielen hörbar. Er verändert den Export nicht. Für den vollständig gemasterten Referenz-Automix wähle **Datei → Exportklang vorhören**. **Spur ohne Effekte** deaktiviert die Bearbeitung einer einzelnen Spur auch im Export.
 
@@ -73,8 +77,8 @@ py -3.12 -m venv .venv
 .\Studioquelle\Bauen.ps1 -Python (Resolve-Path .\.venv\Scripts\python.exe).Path -FFmpegOrdner 'C:\Tools\ffmpeg'
 ```
 
-Für den Build wähle eine statische Windows-x64-Distribution von FFmpeg mit `bin/ffmpeg.exe` und `LICENSE` im angegebenen Ordner. Das Ergebnis liegt unter `Studioquelle/build/dist/Spurwerk.exe`. [FFmpeg für Windows](https://www.gyan.dev/ffmpeg/builds/)
+Für den Build wähle eine statische Windows-x64-Distribution von FFmpeg mit `bin/ffmpeg.exe` und `LICENSE` im angegebenen Ordner. Das Ergebnis liegt unter `Studioquelle/build/dist/Songstudio.exe`. [FFmpeg für Windows](https://www.gyan.dev/ffmpeg/builds/)
 
-Mit dem zusätzlichen Parameter `-Installer` baut das Skript auch `Spurwerk-Setup.exe` mit Inno Setup 6. Für ein Release die Versionsnummer in `Studioquelle/version.py` setzen und beide Dateien unter dem Tag `vX.Y.Z` veröffentlichen. Die Updateprüfung verwendet das neueste stabile Release mit diesem Setup-Dateinamen.
+Mit dem zusätzlichen Parameter `-Installer` baut das Skript auch `Songstudio-Setup.exe` mit Inno Setup 6. Für ein Release die Versionsnummer in `Studioquelle/version.py` setzen und beide Dateien unter dem Tag `vX.Y.Z` veröffentlichen. Die Updateprüfung verwendet das neueste stabile Release mit diesem Setup-Dateinamen.
 
-Bei 100 % Stärke im reinen Tonartmodus verwendet Spurwerk x42-Autotune. [Lizenz](Studioquelle/x42/COPYING) · [Zugehöriger Quellstand](https://github.com/x42/fat1.lv2/tree/96b3da42673b8bb270e49acc6727ee7f9d53a20d)
+Bei 100 % Stärke im reinen Tonartmodus verwendet Songstudio x42-Autotune. [Lizenz](Studioquelle/x42/COPYING) · [Zugehöriger Quellstand](https://github.com/x42/fat1.lv2/tree/96b3da42673b8bb270e49acc6727ee7f9d53a20d)

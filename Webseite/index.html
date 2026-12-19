@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="description" content="Spurwerk im Browser: Mehrspur-Editor für Aufnahmen, Beats und Noten. Ohne Installation, alles bleibt auf deinem Gerät.">
-<title>Spurwerk Web</title>
+<meta name="description" content="Songstudio im Browser: Mehrspur-Editor für Aufnahmen, Beats und Noten. Ohne Installation, alles bleibt auf deinem Gerät.">
+<title>Songstudio Web</title>
 <link rel="icon" href="logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
@@ -12,7 +12,7 @@
 <div id="app">
   <header id="toolbar">
     <img class="logo" src="logo.svg" alt="" width="30" height="30">
-    <span id="brand">Spurwerk</span>
+    <span id="brand">Songstudio</span>
     <button type="button" class="menu" id="file-btn" aria-haspopup="menu">Datei<span class="caret">▾</span></button>
     <button type="button" class="menu" id="edit-btn" aria-haspopup="menu">Bearbeiten<span class="caret">▾</span></button>
     <div class="divider song"></div>
@@ -42,7 +42,7 @@
           <button type="button" class="btn field big" id="start-record"><i data-ic="record" data-tone="accent"></i><span>Aufnehmen</span></button>
         </div>
         <button type="button" class="link" id="start-notes"><i data-ic="keys" data-tone="accent"></i><span>Notenspur erstellen</span><span class="caret">▾</span></button>
-        <p class="privacy">Alles bleibt in diesem Browser. Spurwerk Web lädt nichts auf einen Server.<br>Ziehe Audiodateien oder ein .songstudio-Projekt einfach hierher.</p>
+        <p class="privacy">Alles bleibt in diesem Browser. Songstudio Web lädt nichts auf einen Server.<br>Ziehe Audiodateien oder ein .songstudio-Projekt einfach hierher.</p>
       </div>
     </section>
     <aside id="inspector"></aside>
@@ -59,7 +59,7 @@
   </footer>
 </div>
 <div id="drop" hidden><div>Zum Laden loslassen</div></div>
-<noscript><p class="noscript">Spurwerk Web braucht JavaScript.</p></noscript>
+<noscript><p class="noscript">Songstudio Web braucht JavaScript.</p></noscript>
 <script src="js/model.js"></script>
 <script src="js/files.js"></script>
 <script src="js/ui.js"></script>

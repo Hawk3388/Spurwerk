@@ -1,6 +1,7 @@
 "use strict";
 // Die Sitzung bleibt nur in diesem Browser (IndexedDB). Nichts wird an einen Server geschickt.
 (function (root) {
+  // Der Name stammt aus der Zeit als Spurwerk Web und bleibt, damit offene Sitzungen erhalten bleiben.
   const NAME = "spurwerk-web", VERSION = 1;
   let opening = null;
   const saved = new Set();
@@ -42,9 +43,9 @@
     const store = tx.objectStore("assets");
     const fresh = [];
     for (const t of state.tracks) {
-      for (const c of t.clips) {
-        if (!saved.has(c.asset) && assets.has(c.asset)) {
-          const a = assets.get(c.asset);
+      for (const id of root.SW.model.assetIds(t)) {
+        if (!saved.has(id) && assets.has(id)) {
+          const a = assets.get(id);
           store.put({ id: a.id, channels: a.channels });
           saved.add(a.id);
           fresh.push(a.id);
@@ -66,7 +67,7 @@
     const state = await ask(tx.objectStore("meta").get("session"));
     if (!state || !state.tracks || !state.tracks.length) return null;
     const ids = new Set();
-    for (const t of state.tracks) for (const c of t.clips) if (c.asset) ids.add(c.asset);
+    for (const t of state.tracks) for (const id of root.SW.model.assetIds(Object.assign({ clips: [] }, t))) ids.add(id);
     const assets = [];
     for (const id of ids) {
       const record = await ask(tx.objectStore("assets").get(id));

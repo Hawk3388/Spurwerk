@@ -1,4 +1,4 @@
-"""Spurwerk – eigenständiger Mehrspur-Editor für Gesang, Beats und Keyboard."""
+"""Songstudio – eigenständiger Mehrspur-Editor für Gesang, Beats und Keyboard."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from pathlib import Path
@@ -11,7 +11,7 @@ from tkinter import filedialog, ttk
 import numpy as np
 import sounddevice as sd
 
-from mischpult import Asset, Clip, KEYS, Mixer, RATE, ROLES, Track, chroma, from_file, load_project, save_project
+from mischpult import Asset, Clip, KEYS, Mixer, RATE, ROLES, Track, chroma, from_file, load_project, read_sample, save_project
 from autoexport import audition, export_mix, export_master
 from einstellungen import Settings, export_types, saved_devices
 import updates
@@ -24,12 +24,12 @@ import melodie
 import schnitt
 from arrangement import Arrangement, CLIP_INSET, HEADER_BOTTOM, LEFT, ROW, RULER, timestamp
 from pianoroll import PianoRoll
-from instrumente import BASSES
+from instrumente import BASSES, CUSTOM, HIGH, LOW, name as note_name
 from oberflaeche import (BG, PAPER, INK, SOFT, DARK, GRID, LIGHT, ACCENT, SUB, FIELD,
                         EDGE, COLORS, ROLE_ICON, Dropdown, Compare, ExportProgress, Artwork, Window,
                         message, prompt, style, button, label, rule, toggle)
 AUDIO = [("Audiodateien", "*.wav *.mp3 *.flac *.ogg *.aif *.aiff *.opus"), ("Alle Dateien", "*.*")]
-PROJECT = [("Spurwerk-Projekt", "*.songstudio")]
+PROJECT = [("Songstudio-Projekt", "*.songstudio")]
 AUDACITY_SUFFIXES = (".aup4", ".aup3", ".aup")
 PROJECT_SUFFIXES = (".songstudio", *AUDACITY_SUFFIXES)
 OPEN_PROJECT = [
@@ -88,7 +88,7 @@ class Studio(Arrangement):
         self.record_before = None
         self.record_view = None
         self.last_folder = str(Path.home())
-        self.root.title("Spurwerk")
+        self.root.title("Songstudio")
         self.root.geometry(f"{min(1320,root.winfo_screenwidth()-40)}x{min(840,root.winfo_screenheight()-90)}")
         self.root.minsize(940, 620)
         self.root.configure(bg=BG)
@@ -185,7 +185,7 @@ class Studio(Arrangement):
             x=4+5*i
             brand.create_line(x,17-h/2,x,17+h/2,width=3,capstyle="round",
                               fill=(ACCENT,ACCENT,ACCENT,"#71dbe4","#7ac2ff","#b49aff")[i])
-        self.brand=label(top,"Spurwerk",16,INK,True)
+        self.brand=label(top,"Songstudio",16,INK,True)
         self.file_btn=button(top,"Datei  ▾",None,BG,LIGHT)
         self.file_btn.pack(side="left",padx=(10,0))
         files=self.file_menu=Dropdown(self.file_btn)
@@ -325,6 +325,8 @@ class Studio(Arrangement):
         for text, sound in (("Bass","Bass"),("Melodie","E-Piano")):
             menu.add_command(label=text,image=self.art.icon("keys","muted"),compound="left",
                              command=lambda s=sound:self.add_instrument(s))
+        menu.add_command(label="Eigener Klang …",image=self.art.icon("keys","muted"),compound="left",
+                         command=self.load_sample)
 
     def track_commands(self, menu):
         """The single place for everything that creates a track."""
@@ -374,6 +376,48 @@ class Studio(Arrangement):
         self.change(self.tracks+(t,),row,((row,),None,self.cursor))
         self.board.yview_moveto(1)
         self.open_roll(row)
+
+    def load_sample(self, row=None):
+        """Import a short sound for the piano roll. Without a row it gets a new note track."""
+        if not self.editable():
+            return
+        path = filedialog.askopenfilename(parent=self.root, title="Eigenen Klang laden", filetypes=AUDIO,
+                                          initialdir=self.last_folder)
+        if not path:
+            return
+        self.last_folder = str(Path(path).parent)
+        self.stop()
+        def done(sample):
+            found = f"Grundton {note_name(sample.root)}" + (f" {sample.cents:+d} Cent" if sample.cents else "")
+            if row is None:
+                bpm = next((t.bpm for t in self.tracks if t.instrument),120)
+                title = sample.name or "Klang"
+                if title in {t.name for t in self.tracks}:
+                    title = self.free_name(title)
+                t = Track.instrument_track(title,CUSTOM,bpm,sample)
+                new = len(self.tracks)
+                self.change(self.tracks+(t,),new,((new,),None,self.cursor))
+                self.board.yview_moveto(1)
+                self.open_roll(new)
+            else:
+                t = self.tracks[row]
+                tracks = list(self.tracks)
+                tracks[row] = t.with_notes(t.notes,CUSTOM,sample=sample)
+                if self.roll is not None and self.roll.index == row:
+                    self.roll.commit(tracks)
+                    self.roll.hear(sample.root)
+                else:
+                    self.change(tracks)
+            self.info(f"Eigener Klang „{sample.name}“ geladen · {found} · Spiele ihn auf den Tasten.")
+        self.task("Klang wird geladen …", lambda: read_sample(path), done)
+
+    def set_root(self, root):
+        t = self.tracks[self.selected] if 0 <= self.selected < len(self.tracks) else None
+        if t is None or t.instrument != CUSTOM or not self.editable() or root == t.sample.root:
+            return
+        tracks = list(self.tracks)
+        tracks[self.selected] = t.with_notes(t.notes,sample=replace(t.sample,root=root))
+        self.change(tracks)
 
     def open_roll(self, row, frame=None):
         if not self.editable() or self.roll is not None:
@@ -662,7 +706,7 @@ class Studio(Arrangement):
         if not path:
             return
         if Path(path).suffix.lower()!=".songstudio":
-            self.error("Bitte für das Spurwerk-Projekt die Dateiendung .songstudio verwenden.")
+            self.error("Bitte für das Songstudio-Projekt die Dateiendung .songstudio verwenden.")
             return
         tracks = self.tracks
         def done(_):
@@ -873,7 +917,7 @@ class Studio(Arrangement):
         if self.tracks != self.saved:
             name += "  •"
         self.workspace()
-        self.root.title(name + " – Spurwerk")
+        self.root.title(name + " – Songstudio")
         self.undo_btn.config(state="normal" if self.undo_stack else "disabled")
         self.redo_btn.config(state="normal" if self.redo_stack else "disabled")
 
@@ -1117,6 +1161,21 @@ class Studio(Arrangement):
                    self.art.icon("keys","accent")).pack(fill="x",pady=6)
             count = "1 Note" if len(t.notes)==1 else f"{len(t.notes)} Noten"
             label(p,f"{count}   ·   {t.bpm} BPM",10,SOFT).pack(anchor="w",pady=5)
+            if t.instrument == CUSTOM:
+                shown = t.sample.name if len(t.sample.name) <= 34 else t.sample.name[:31]+"…"
+                label(p,f"„{shown}“   ·   {len(t.sample.samples)/RATE:.2f} s",10,LIGHT).pack(anchor="w",pady=(8,2))
+                row=tk.Frame(p,bg=PAPER)
+                row.pack(fill="x",pady=4)
+                label(row,"Grundton",10,LIGHT).pack(side="left")
+                names=[note_name(n) for n in range(LOW,HIGH+1)]
+                rootbox=ttk.Combobox(row,state="readonly",values=names,width=6,font=("Segoe UI",10))
+                rootbox.current(t.sample.root-LOW)
+                rootbox.pack(side="right")
+                rootbox.bind("<<ComboboxSelected>>",lambda _:self.set_root(LOW+rootbox.current()))
+                self.explanation("Auf dem Grundton spielt der Klang in Originalhöhe. "
+                                 "Erkennt Songstudio ihn falsch, stelle ihn hier ein.")
+            button(p,"  Anderen Klang laden …" if t.instrument == CUSTOM else "  Eigenen Klang laden …",
+                   lambda:self.load_sample(self.selected),FIELD,INK,self.art.icon("open","muted")).pack(fill="x",pady=6)
             return
         if t.role!="Gesang":
             return

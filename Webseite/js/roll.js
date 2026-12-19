@@ -7,6 +7,7 @@
   const BLACK = new Set([1, 3, 6, 8, 10]);
   const GRIDS = { "1/4": 1, "1/8": 2, "1/16": 4, "1/32": 8, "Triolen": 3 };
   const TOUCH = { "Sanft": 32, "Leise": 55, "Normal": 96, "Kräftig": 124 };
+  const LOAD_SOUND = "Klang laden …";
   const HINTS = {
     draw: "Klick setzt Note · Ränder ziehen ändert Anfang oder Ende · Markierte Noten gemeinsam ziehen · Rechts ziehen löscht",
     select: "Rahmen ziehen markiert · Markierte Noten ziehen oder mit Pfeiltasten verschieben · Strg+D wiederholt · Entf löscht",
@@ -46,7 +47,7 @@
         return [wrap, s];
       };
       let wrap;
-      [wrap, this.sound] = select("Klang", M.SOUNDS, v => this.app.setSound(this.row, v));
+      [wrap, this.sound] = select("Klang", M.SOUNDS.concat([M.CUSTOM, LOAD_SOUND]), v => this.app.setSound(this.row, v));
       this.tools = U.el("div", "segmented roll-tools");
       this.toolButtons = {};
       for (const [tool, label, tip] of [["draw", "Zeichnen", "Klick ins Raster setzt Noten"], ["select", "Auswählen", "Ziehen im Raster markiert mit einem Rahmen"]]) {
@@ -124,7 +125,7 @@
         this.top = Math.min(M.HIGH, Math.max(...pitches) + 4);
         this.start = Math.max(0, Math.floor(t.notes[0][0] / this.beat() / 4) * 4);
       } else {
-        this.top = M.BASSES.includes(t.instrument) ? 52 : 76;
+        this.top = t.instrument === M.CUSTOM ? t.sample.root + 16 : M.BASSES.includes(t.instrument) ? 52 : 76;
         this.start = Math.max(0, Math.floor(this.app.cursor / this.beat() / 4) * 4);
       }
       this.top = Math.max(this.top, M.LOW + this.rows() - 1);
@@ -302,7 +303,11 @@
       const t = this.track();
       try {
         const ctx = this.app.engine.context();
-        root.SW.synth.preview(ctx, this.app.engine.master, t.instrument, pitch, velocity, t.timbre);
+        let seconds = .45;
+        const asset = t.instrument === M.CUSTOM && this.app.assets.get(t.sample.asset);
+        // A sampled sound is heard whole, up to two seconds.
+        if (asset) seconds = Math.min(2, Math.max(.1, asset.length / M.RATE * Math.pow(2, (t.sample.root - pitch) / 12)));
+        root.SW.synth.preview(ctx, this.app.engine.master, t.instrument, pitch, velocity, t.timbre, seconds, t.sample);
       } catch (e) { /* no audio available */ }
     }
 
@@ -628,5 +633,6 @@
     }
   }
 
+  Roll.LOAD_SOUND = LOAD_SOUND;
   root.SW.Roll = Roll;
 })(window);

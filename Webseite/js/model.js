@@ -7,6 +7,10 @@
   const BASSES = ["Bass", "808", "E-Bass", "Pick-Bass"];
   const MELODIES = ["E-Piano", "Wurli", "Gitarre", "Pluck", "Fläche"];
   const SOUNDS = BASSES.concat(MELODIES);
+  // An imported snippet played at any pitch, as in Studioquelle/instrumente.py.
+  // The track keeps it as sample: {asset, root, cents, name}.
+  const CUSTOM = "Eigener Klang";
+  const SAMPLE_SECONDS = 20;
   const DEFAULT_TIMBRE = [55, 40, 22];
   const LOW = 24, HIGH = 96;
   const NAMES = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "B", "H"];
@@ -24,8 +28,93 @@
   function makeTrack(fields) {
     return Object.assign({
       id: uid("t"), name: "Spur", role: "Gesang", gain: 0, mute: false, solo: false, channels: 1,
-      clips: [], instrument: "", bpm: 120, timbre: DEFAULT_TIMBRE.slice(), notes: [], extra: {},
+      clips: [], instrument: "", bpm: 120, timbre: DEFAULT_TIMBRE.slice(), notes: [], extra: {}, sample: null,
     }, fields);
+  }
+
+  /** Every recording a track needs: its clips and its own sound. */
+  function assetIds(track) {
+    const ids = track.clips.map(c => c.asset).filter(Boolean);
+    if (track.sample && track.sample.asset) ids.push(track.sample.asset);
+    return ids;
+  }
+
+  /**
+   * The steady pitch of a snippet as [MIDI note, cents], found with YIN at 22,05 kHz.
+   * Unpitched sounds count as C4, like the desktop app.
+   */
+  function detectRoot(mono) {
+    const half = new Float32Array(Math.floor(Math.min(mono.length, RATE * 2) / 2));
+    for (let i = 0; i < half.length; i++) half[i] = (mono[2 * i] + mono[2 * i + 1]) / 2;
+    const rate = RATE / 2, width = 1024, minLag = Math.floor(rate / 1050), maxLag = Math.ceil(rate / 55);
+    if (half.length < width + maxLag + 2) return [60, 0];
+    const frames = [];
+    let loudest = 0;
+    const diff = new Float64Array(maxLag + 2);
+    for (let at = 0; at + width + maxLag + 1 < half.length; at += 220) {
+      let power = 0;
+      for (let j = 0; j < width; j++) power += half[at + j] * half[at + j];
+      const rms = Math.sqrt(power / width);
+      loudest = Math.max(loudest, rms);
+      let sum = 0, lag = -1, best = Infinity, bestLag = minLag;
+      const norm = new Float64Array(maxLag + 2);
+      for (let tau = 1; tau <= maxLag + 1; tau++) {
+        let d = 0;
+        for (let j = 0; j < width; j++) { const x = half[at + j] - half[at + j + tau]; d += x * x; }
+        diff[tau] = d;
+        sum += d;
+        norm[tau] = sum > 0 ? d * tau / sum : 1;
+      }
+      for (let tau = minLag; tau <= maxLag; tau++) {
+        if (norm[tau] < best) { best = norm[tau]; bestLag = tau; }
+        if (lag < 0 && norm[tau] < .15 && norm[tau] <= norm[tau - 1] && norm[tau] < norm[tau + 1]) lag = tau;
+      }
+      if (lag < 0) lag = bestLag;
+      const a = norm[lag - 1], b = norm[lag], c = norm[lag + 1];
+      const shift = Math.max(-.5, Math.min(.5, .5 * (a - c) / Math.max(a - 2 * b + c, 1e-9)));
+      frames.push({ hz: rate / (lag + shift), error: b, rms });
+    }
+    const voiced = frames.filter(f => f.error < .2 && f.rms > Math.max(1e-5, loudest * .01) && f.hz >= 55 && f.hz <= 1050);
+    if (voiced.length < 5) return [60, 0];
+    const points = voiced.map(f => [69 + 12 * Math.log2(f.hz / 440), Math.max(.21 - f.error, .01)]).sort((x, y) => x[0] - y[0]);
+    const total = points.reduce((s, p) => s + p[1], 0);
+    let run = 0, exact = points[points.length - 1][0];
+    for (const [midi, weight] of points) { run += weight; if (run >= total / 2) { exact = midi; break; } }
+    exact = Math.min(HIGH, Math.max(LOW, exact));
+    const note = Math.round(exact);
+    return [note, Math.max(-50, Math.min(50, Math.round((exact - note) * 100))) || 0];
+  }
+
+  /** Trim silence, level the peak to 0.7 and find the root of a fresh import. */
+  function prepareSample(channels) {
+    channels = channels.slice(0, 2);
+    const length = channels[0] ? channels[0].length : 0;
+    let peak = 0;
+    const level = new Float32Array(length);
+    for (let i = 0; i < length; i++) {
+      let v = 0;
+      for (const d of channels) v = Math.max(v, Math.abs(d[i]));
+      level[i] = v;
+      if (v > peak) peak = v;
+    }
+    if (!(peak >= 1e-4)) throw new Error("Die Datei ist stumm. Bitte einen hörbaren Klang wählen.");
+    const gate = peak * Math.pow(10, -50 / 20);
+    let first = 0, last = length - 1;
+    while (level[first] <= gate) first++;
+    while (level[last] <= gate) last--;
+    first = Math.max(0, first - Math.round(.002 * RATE));
+    if (last + 1 - first > RATE * SAMPLE_SECONDS) throw new Error(`Bitte einen kurzen Klang bis ${SAMPLE_SECONDS} Sekunden wählen.`);
+    const fade = Math.min(last + 1 - first, Math.round(.004 * RATE));
+    const out = channels.map(d => {
+      const part = d.slice(first, last + 1);
+      for (let i = 0; i < part.length; i++) part[i] *= .7 / peak;
+      for (let i = 0; i < fade; i++) part[part.length - fade + i] *= 1 - i / Math.max(1, fade - 1);
+      return part;
+    });
+    // Pitch marks come from the stronger channel, as in melodie.mono.
+    const energy = out.map(d => d.reduce((s, x) => s + x * x, 0));
+    const [root, cents] = detectRoot(out[energy.indexOf(Math.max(...energy))]);
+    return { channels: out, root, cents };
   }
 
   const clipEnd = c => c.offset + c.stop - c.start;
@@ -245,7 +334,8 @@
   }
 
   const api = {
-    RATE, ROLES, BASSES, MELODIES, SOUNDS, DEFAULT_TIMBRE, LOW, HIGH, uid, noteName, makeTrack, clipEnd,
+    RATE, ROLES, BASSES, MELODIES, SOUNDS, CUSTOM, SAMPLE_SECONDS, DEFAULT_TIMBRE, LOW, HIGH, uid, noteName, makeTrack, clipEnd,
+    assetIds, detectRoot, prepareSample,
     section, noteSection, copyRange, splice, split, trim, moveClip, shiftTrack, paste, trackEnd,
     trackStart, duration, edges, retime, sameContent, audible, withContent, noteBlocks, retimeTrack, barOf,
   };

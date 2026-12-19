@@ -9,7 +9,9 @@ import sounddevice as sd
 
 from arrangement import timestamp
 import schnitt
-from instrumente import BASSES, DEFAULT_TIMBRE, HIGH, LOW, Note, SOUNDS, name, synthesize
+from instrumente import BASSES, CUSTOM, DEFAULT_TIMBRE, HIGH, LOW, Note, SOUNDS, name, synthesize
+
+LOAD_SOUND = "Klang laden …"
 from mischpult import RATE
 from oberflaeche import BG, PAPER, INK, SOFT, DARK, LIGHT, ACCENT, SUB, FIELD, button, label, rule
 from transport import audio_rate, output_audio
@@ -98,7 +100,7 @@ class PianoRoll(tk.Frame):
             w.bind("<<ComboboxSelected>>",lambda _:changed(w.get()))
             return w
 
-        self.sound = choice("Klang",SOUNDS,9,self.set_sound)
+        self.sound = choice("Klang",SOUNDS+(CUSTOM,LOAD_SOUND),12,self.set_sound)
         self.shape = button(controls,"  Formen",self.toggle_shape,FIELD,INK,icon("sliders","muted"))
         self.shape.pack(side="left",padx=(0,16))
         self.shape.configure(padding=(6,3))
@@ -261,8 +263,13 @@ class PianoRoll(tk.Frame):
             if self.preview_device is None:
                 self.preview_device = audio_rate(None,self.app.output_id,1,True)
             rate, channels = self.preview_device
-            note = Note(0,round(.55*RATE),pitch,self.velocity)
-            data = synthesize(self.track.instrument,(note,),self.track.timbre)
+            length = round(.55*RATE)
+            if self.track.instrument == CUSTOM:
+                # A sampled sound is heard whole, up to two seconds.
+                played = len(self.track.sample.samples) * 2**((self.track.sample.root-pitch)/12)
+                length = max(round(.1*RATE), min(2*RATE, round(played)))
+            note = Note(0,length,pitch,self.velocity)
+            data = synthesize(self.track.voice,(note,),self.track.timbre)
             if data.shape[1]==1:
                 data = np.repeat(data,2,axis=1)
             data *= 10**(self.track.gain/20)
@@ -305,6 +312,10 @@ class PianoRoll(tk.Frame):
         self.canvas.focus_set()
 
     def set_sound(self, sound):
+        if sound == LOAD_SOUND or (sound == CUSTOM and self.track.sample is None):
+            self.sound.set(self.track.instrument)
+            self.app.load_sample(self.index)
+            return
         if sound != self.track.instrument:
             if not self.notes and (sound in BASSES) != (self.track.instrument in BASSES):
                 self.top = None
@@ -356,7 +367,11 @@ class PianoRoll(tk.Frame):
     def centre_pitch(self):
         if self.selection:
             return min(self.selection).pitch
-        return self.notes[0].pitch if self.notes else 36 if self.track.instrument in BASSES else 60
+        if self.notes:
+            return self.notes[0].pitch
+        if self.track.instrument == CUSTOM:
+            return self.track.sample.root
+        return 36 if self.track.instrument in BASSES else 60
 
     def resize(self, _):
         if self.top is None:

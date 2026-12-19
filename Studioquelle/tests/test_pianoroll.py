@@ -248,6 +248,60 @@ class InstrumentTests(unittest.TestCase):
         self.assertLess(np.std(mix[bar+RATE//2:2*bar-RATE//4]),np.std(mix[2*bar:2*bar+RATE])/20)
 
 
+    def test_custom_sound_is_tuned_played_at_every_pitch_and_saved(self):
+        t = np.arange(int(.6*RATE))/RATE
+        hz = 220*2**(30/1200)
+        snippet = np.r_[np.zeros(2000), np.sin(2*np.pi*hz*t)*np.exp(-3*t), np.zeros(9000)]
+        sample = instrumente.Sample.imported(np.c_[snippet, .5*snippet].astype(np.float32), "Chop")
+        self.assertEqual((sample.root, sample.cents, sample.name), (57, 30, "Chop"))
+        self.assertLess(len(sample.samples), len(snippet)-9000)
+        self.assertAlmostEqual(float(np.abs(sample.samples).max()), .7, places=3)
+        for pitch in (45, 57, 64, 76):
+            played = instrumente.tone(sample, pitch, RATE//2, 96, 55, 100)
+            self.assertEqual(played.shape[1], 2)
+            spectrum = abs(np.fft.rfft(played[:, 0]*np.hanning(len(played)), 2**19))
+            peak = np.argmax(spectrum)*RATE/2**19
+            self.assertLess(abs(1200*np.log2(peak/(440*2**((pitch-69)/12)))), 5, pitch)
+        noise = np.random.default_rng(3).standard_normal((RATE//4, 1)).astype(np.float32)
+        self.assertEqual(instrumente.Sample.imported(noise).root, 60)
+        with self.assertRaises(ValueError):
+            instrumente.Sample.imported(np.zeros((RATE, 1), np.float32))
+        with self.assertRaises(ValueError):
+            instrumente.Sample(np.zeros((RATE*21, 1), np.float32))
+        with self.assertRaises(ValueError):
+            Track.instrument_track("Leer", instrumente.CUSTOM)
+
+        lane = Track.instrument_track("Chop", instrumente.CUSTOM, sample=sample)
+        lane = lane.with_notes((Note(0, RATE//4, 57), Note(RATE//2, RATE, 69, 80)))
+        self.assertEqual(lane.notes[1].pitch, 69)
+        audio = lane.clips[0].asset.samples
+        self.assertGreater(np.abs(audio[RATE//2+2000:RATE//2+6000]).max(), .1)
+        piano = lane.with_notes(lane.notes, "E-Piano")
+        self.assertIs(piano.sample, sample)
+        self.assertIs(piano.with_notes(piano.notes, instrumente.CUSTOM).voice, sample)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"klang.songstudio"
+            save_project(path, (lane, replace(lane, name="Kopie"), piano))
+            with ZipFile(path) as archive:
+                import json
+                manifest = json.loads(archive.read("projekt.json"))
+                self.assertEqual(manifest["version"], 9)
+                self.assertEqual(manifest["tracks"][0]["sample"],
+                                 dict(file="klaenge/0.wav", root=57, cents=30, name="Chop"))
+                self.assertEqual(manifest["tracks"][1]["sample"]["file"], "klaenge/0.wav")
+                self.assertNotIn("sample", manifest["tracks"][2])
+                self.assertEqual(len([n for n in archive.namelist() if n.startswith("klaenge/")]), 1)
+            loaded = load_project(path)
+            self.assertEqual(loaded[0].notes, lane.notes)
+            self.assertEqual((loaded[0].sample.root, loaded[0].sample.cents), (57, 30))
+            np.testing.assert_array_equal(loaded[0].sample.samples, sample.samples)
+            np.testing.assert_allclose(loaded[0].clips[0].asset.samples, audio, atol=1e-6)
+            self.assertIsNone(loaded[2].sample)
+            save_project(path, (piano,))
+            with ZipFile(path) as archive:
+                self.assertLess(json.loads(archive.read("projekt.json"))["version"], 9)
+
+
 class RollTests(unittest.TestCase):
     def setUp(self):
         try:
@@ -407,6 +461,54 @@ class RollTests(unittest.TestCase):
         self.root.update()
         self.assertEqual(app.roll.notes,(Note(RATE,2*RATE,38,55),))
         self.assertEqual(app.roll.track.bpm,60)
+
+    def wait(self):
+        import time
+        for _ in range(400):
+            self.root.update()
+            if not self.app.busy:
+                return
+            time.sleep(.02)
+        self.fail("Hintergrundaufgabe hängt.")
+
+    def test_custom_sound_from_menu_roll_and_panel(self):
+        app, roll = self.app, self.roll
+        t = np.arange(int(.4*RATE))/RATE
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder)/"Vocal Chop.wav"
+            sf.write(path, np.sin(2*np.pi*440*t)*np.exp(-4*t), RATE)
+            self.gesture(KEY+5,roll.y(36)+10)
+            with patch("songstudio.filedialog.askopenfilename",return_value=str(path)):
+                roll.set_sound("Klang laden …")
+                self.wait()
+                self.assertEqual(roll.track.instrument,instrumente.CUSTOM)
+                self.assertEqual((roll.track.sample.root,roll.track.sample.name),(69,"Vocal Chop"))
+                self.assertEqual(roll.notes[0].pitch,36)
+                self.assertEqual(roll.sound.get(),instrumente.CUSTOM)
+                roll.set_sound("Pluck")
+                roll.set_sound(instrumente.CUSTOM)
+                self.assertEqual(roll.track.instrument,instrumente.CUSTOM)
+                self.key("<Control-z>")
+                self.key("<Control-z>")
+                self.assertEqual(roll.track.instrument,instrumente.CUSTOM)
+                self.key("<Control-z>")
+                self.assertEqual(roll.track.instrument,"Bass")
+                roll.leave()
+                self.root.update()
+                app.instrument_commands(menu := tk.Menu(self.root))
+                menu.invoke("Eigener Klang …")
+                self.wait()
+            self.assertEqual(len(app.tracks),2)
+            self.assertEqual(app.tracks[1].name,"Vocal Chop")
+            self.assertIs(app.roll.track,app.tracks[1])
+            self.assertEqual(app.roll.top-app.roll.rows()//2,69)
+            app.roll.leave()
+            self.root.update()
+            app.selected = 1
+            app.set_root(57)
+            self.assertEqual(app.tracks[1].sample.root,57)
+            app.undo()
+            self.assertEqual(app.tracks[1].sample.root,69)
 
     def test_paste_at_mouse_at_playhead_and_behind(self):
         app,roll = self.app,self.roll

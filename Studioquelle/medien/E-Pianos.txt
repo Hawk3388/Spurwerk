@@ -7,10 +7,10 @@ Creative Commons Attribution 3.0 Unported (CC BY 3.0)
 https://creativecommons.org/licenses/by/3.0/
 Der Lizenztext steht in E-Pianos.zip unter LICENSE.txt.
 
-Spurwerk enthält eine Auswahl der Originalaufnahmen im FLAC-Format.
+Songstudio enthält eine Auswahl der Originalaufnahmen im FLAC-Format.
 Die Zuordnung für den Bereich C1 bis C7 wurde aus den SFZ-Dateien abgeleitet.
 Jede Zeile in regions.json enthält die obere Anschlagstärke, die obere Taste,
 den Grundton, die Korrektur in Cent, den Pegel in dB und den Dateinamen.
 Abgleich.json ersetzt Korrektur und Pegel durch Messwerte und kürzt den Einsatz.
 Ein Hochpass entfernt Tastengeräusche unterhalb des gespielten Tons.
-Bei der Wiedergabe passt Spurwerk Tonhöhe, Pegel, Klangfarbe, Ausklang und Raum an.
+Bei der Wiedergabe passt Songstudio Tonhöhe, Pegel, Klangfarbe, Ausklang und Raum an.

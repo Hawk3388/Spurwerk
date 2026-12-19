@@ -1,9 +1,9 @@
 "use strict";
-// Spurwerk Web: verbindet Spuransicht, Piano-Roll, Wiedergabe, Aufnahme und Sitzung.
+// Songstudio Web: verbindet Spuransicht, Piano-Roll, Wiedergabe, Aufnahme und Sitzung.
 (function (root) {
   const SW = root.SW, M = SW.model, F = SW.files, U = SW.ui, B = SW.boardConst;
   const RATE = M.RATE;
-  const VERSION = "0.5.5";
+  const VERSION = "0.6.0";
   const $ = id => document.getElementById(id);
   const AUDIO_TYPES = "audio/*,.wav,.mp3,.flac,.ogg,.oga,.opus,.m4a,.aac,.aif,.aiff,.webm";
   const ROLE_FILES = { Beat: "Instrumental", Gesang: "Gesang", Keyboard: "Keyboard", Melodievorlage: "Melodievorlage" };
@@ -12,6 +12,7 @@
     constructor() {
       this.tracks = [];
       this.assets = new Map();
+      SW.synth.useAssets(id => this.assets.get(id));
       this.undoStack = [];
       this.redoStack = [];
       this.selected = -1;
@@ -148,7 +149,7 @@
       document.body.classList.toggle("start", start);
       $("welcome").hidden = !start;
       if (start && this.roll.row >= 0) this.closeRoll();
-      document.title = (this.tracks.length ? this.name + " – " : "") + "Spurwerk Web";
+      document.title = (this.tracks.length ? this.name + " – " : "") + "Songstudio Web";
       $("undo-btn").disabled = !this.undoStack.length;
       $("redo-btn").disabled = !this.redoStack.length;
       $("total").textContent = "/  " + B.clock(this.duration());
@@ -297,9 +298,9 @@
         v => { this.tracks[row] = Object.assign({}, this.tracks[row], { gain: v }); this.engine.updateGains(this.tracks); this.board.draw(); },
         v => this.setTrack(row, { gain: v }, "Lautstärke geändert.", true)));
       if (t.instrument) {
-        box.appendChild(U.el("div", "section", M.BASSES.includes(t.instrument) ? "BASS" : "MELODIE"));
+        box.appendChild(U.el("div", "section", M.BASSES.includes(t.instrument) ? "BASS" : t.instrument === M.CUSTOM ? "EIGENER KLANG" : "MELODIE"));
         const sounds = U.el("div", "sounds");
-        for (const s of M.BASSES.includes(t.instrument) ? M.BASSES : M.MELODIES) {
+        for (const s of M.BASSES.includes(t.instrument) ? M.BASSES : M.MELODIES.concat(t.sample ? [M.CUSTOM] : [])) {
           const b = U.el("button", s === t.instrument ? "on" : "", s);
           b.type = "button";
           b.addEventListener("click", () => this.setSound(row, s));
@@ -310,6 +311,22 @@
         edit.style.marginTop = "12px";
         box.appendChild(edit);
         box.appendChild(U.el("p", "facts", `${t.notes.length} ${t.notes.length === 1 ? "Note" : "Noten"}  ·  ${t.bpm} BPM`));
+        if (t.instrument === M.CUSTOM) {
+          const asset = this.assets.get(t.sample.asset);
+          box.appendChild(U.el("p", "facts sample-name", `„${t.sample.name}“${asset ? `  ·  ${(asset.length / RATE).toFixed(2)} s` : ""}`));
+          const rootRow = U.el("label", "root-row");
+          rootRow.appendChild(U.el("span", null, "Grundton"));
+          const pick = U.el("select");
+          for (let p = M.LOW; p <= M.HIGH; p++) pick.appendChild(new Option(M.noteName(p), String(p)));
+          pick.value = String(t.sample.root);
+          pick.addEventListener("change", () => this.setRoot(row, Number(pick.value)));
+          rootRow.appendChild(pick);
+          box.appendChild(rootRow);
+          box.appendChild(U.el("div", "note-box", "Auf dem Grundton spielt der Klang in Originalhöhe. Erkennt Songstudio ihn falsch, stelle ihn hier ein."));
+        }
+        const own = U.button(t.instrument === M.CUSTOM ? "Anderen Klang laden …" : "Eigenen Klang laden …", () => this.loadSample(row), "field wide", "open", "muted");
+        own.style.marginTop = "8px";
+        box.appendChild(own);
         box.appendChild(U.el("div", "section", "FORMEN"));
         const labels = ["Brillanz", "Ausklang", "Raum"];
         labels.forEach((label, k) => {
@@ -328,7 +345,7 @@
         box.appendChild(U.el("p", "facts", `${t.channels === 2 ? "Stereo" : "Mono"}  ·  ${clips} ${clips === 1 ? "Clip" : "Clips"}${clips ? "  ·  " + B.clock(length) : ""}`));
         const note = U.el("div", "note-box");
         note.innerHTML = t.role === "Gesang" ?
-          "Auto-Tune, Hall, Chor und der Automix gibt es in der <a href=\"https://github.com/Hawk3388/Spurwerk/releases/latest\" target=\"_blank\" rel=\"noopener\">Desktop-App</a>. Speichere dein Projekt als .songstudio und öffne es dort." :
+          "Auto-Tune, Hall, Chor und der Automix gibt es in der <a href=\"https://github.com/Hawk3388/Songstudio/releases/latest\" target=\"_blank\" rel=\"noopener\">Desktop-App</a>. Speichere dein Projekt als .songstudio und öffne es dort." :
           t.role === "Melodievorlage" ? "Die Melodievorlage hörst du beim Abspielen mit. Sie kommt nie in den Export." :
           "Ziehe oben am Clipnamen, um einen Clip zu verschieben. Mit Strg+I teilst du ihn am Abspielkopf.";
         box.appendChild(note);
@@ -367,9 +384,59 @@
 
     setSound(row, sound) {
       const t = this.tracks[row];
-      if (!t || t.instrument === sound) return;
+      if (!t) return;
+      if (sound === SW.Roll.LOAD_SOUND || (sound === M.CUSTOM && !t.sample)) {
+        this.roll.refresh();
+        this.loadSample(row);
+        return;
+      }
+      if (t.instrument === sound) return;
       this.setTrack(row, { instrument: sound }, `Klang: ${sound}.`);
-      this.roll.hear(60 - (M.BASSES.includes(sound) ? 24 : 0));
+      this.roll.hear(sound === M.CUSTOM ? t.sample.root : 60 - (M.BASSES.includes(sound) ? 24 : 0));
+    }
+
+    /** Import a short sound for the piano roll. Without a row it gets a new note track. */
+    async loadSample(row) {
+      if (!this.editable()) return;
+      const [file] = await U.choose(AUDIO_TYPES);
+      if (!file) return;
+      this.stopPlayback();
+      this.busy = true;
+      this.info(`„${file.name}“ wird geladen …`);
+      let sample;
+      try {
+        if (file.size > 64 * 1024 * 1024) throw new Error(`Bitte einen kurzen Klang bis ${M.SAMPLE_SECONDS} Sekunden wählen.`);
+        const prepared = M.prepareSample(await this.engine.decode(await file.arrayBuffer()));
+        const asset = F.makeAsset(prepared.channels);
+        this.assets.set(asset.id, asset);
+        sample = { asset: asset.id, root: prepared.root, cents: prepared.cents, name: file.name.replace(/\.[^.]+$/, "").slice(0, 80) };
+      } catch (error) {
+        this.busy = false;
+        this.info("");
+        U.message("Klang nicht geladen", error.message);
+        return;
+      }
+      this.busy = false;
+      const found = `Grundton ${M.noteName(sample.root)}${sample.cents ? ` ${sample.cents > 0 ? "+" : ""}${sample.cents} Cent` : ""}`;
+      const status = `Eigener Klang „${sample.name}“ geladen · ${found} · Spiele ihn auf den Tasten.`;
+      if (row == null) {
+        const bpm = (this.tracks.find(t => t.instrument) || { bpm: 120 }).bpm;
+        let name = sample.name || "Klang";
+        if (this.tracks.some(t => t.name === name)) name = this.freeName(name);
+        const track = M.makeTrack({ name, role: "Keyboard", channels: 2, instrument: M.CUSTOM, bpm, sample });
+        row = this.tracks.length;
+        this.change(this.tracks.concat([track]), row, { rows: [row], status });
+        this.openRoll(row);
+      } else {
+        this.setTrack(row, { instrument: M.CUSTOM, sample }, status);
+        if (this.roll.row === row) this.roll.hear(sample.root);
+      }
+    }
+
+    setRoot(row, rootNote) {
+      const t = this.tracks[row];
+      if (!t || !t.sample || t.sample.root === rootNote) return;
+      this.setTrack(row, { sample: Object.assign({}, t.sample, { root: rootNote }) }, `Grundton ${M.noteName(rootNote)}.`);
     }
 
     setTempo(bpm) {
@@ -394,7 +461,7 @@
         .separator()
         .add({ label: "Als WAV exportieren …", icon: "export", disabled: () => !this.tracks.length, command: () => this.exportMix() })
         .add({ label: "Einstellungen …", accel: "Strg+,", icon: "sliders", command: () => this.settingsDialog() })
-        .add({ label: "Über Spurwerk Web", icon: "wave", command: () => this.about() });
+        .add({ label: "Über Songstudio Web", icon: "wave", command: () => this.about() });
       const edit = new U.Dropdown();
       const none = () => !this.region || !this.selectedRows().length;
       const groups = [
@@ -424,6 +491,7 @@
       track.heading("Noten schreiben");
       track.add({ label: "Bass", icon: "keys", command: () => this.addNoteTrack("Bass") });
       track.add({ label: "Melodie", icon: "keys", command: () => this.addNoteTrack("Melodie") });
+      track.add({ label: "Eigener Klang …", icon: "keys", command: () => this.loadSample(null) });
       const lane = new U.Dropdown();
       lane.add({ label: "Umbenennen …", command: () => this.rename(this.selected) })
         .add({ label: "Anfang am Abspielkopf kürzen", command: () => this.trimTrack(true) })
@@ -433,6 +501,7 @@
       const notes = new U.Dropdown();
       notes.add({ label: "Bass", icon: "keys", command: () => this.addNoteTrack("Bass") });
       notes.add({ label: "Melodie", icon: "keys", command: () => this.addNoteTrack("Melodie") });
+      notes.add({ label: "Eigener Klang …", icon: "keys", command: () => this.loadSample(null) });
       this.menus = { file, edit, track, lane, notes };
     }
 
@@ -1049,14 +1118,14 @@
       if (!this.editable()) return;
       try {
         U.download(F.saveSongstudio(this.tracks, this.assets), this.safeName() + ".songstudio", "application/zip");
-        this.info("Projekt gespeichert · Öffne die Datei hier oder in der Desktop-App von Spurwerk.");
+        this.info("Projekt gespeichert · Öffne die Datei hier oder in der Desktop-App von Songstudio.");
       } catch (error) {
         this.fail(error, "Speichern nicht möglich");
       }
     }
 
     safeName() {
-      return (this.name || "Spurwerk").replace(/[\\/:*?"<>|]+/g, "_").trim() || "Spurwerk";
+      return (this.name || "Songstudio").replace(/[\\/:*?"<>|]+/g, "_").trim() || "Songstudio";
     }
 
     async exportMix() {
@@ -1144,7 +1213,7 @@
       win.body.appendChild(clear);
       win.body.appendChild(U.el("h3", null, "Über"));
       const about = U.el("p", "hint");
-      about.innerHTML = `Spurwerk Web ${VERSION}. Auto-Tune, Effekte, Automix und MP3-Export gibt es in der <a href="https://github.com/Hawk3388/Spurwerk/releases/latest" target="_blank" rel="noopener">Desktop-App für Windows</a>.`;
+      about.innerHTML = `Songstudio Web ${VERSION}. Auto-Tune, Effekte, Automix und MP3-Export gibt es in der <a href="https://github.com/Hawk3388/Songstudio/releases/latest" target="_blank" rel="noopener">Desktop-App für Windows</a>.`;
       win.body.appendChild(about);
       win.buttons([
         U.button("Abbrechen", () => win.cancel()),
@@ -1164,8 +1233,8 @@
     }
 
     about() {
-      U.message("Über Spurwerk Web",
-        `Spurwerk Web ${VERSION}\nMehrspur-Editor im Browser. Deine Audiodateien und Aufnahmen bleiben auf deinem Gerät, nichts wird hochgeladen.\nProjekte (.songstudio) lassen sich mit der Desktop-App austauschen. Dort gibt es zusätzlich Auto-Tune, Effekte, Automix und MP3-Export.`);
+      U.message("Über Songstudio Web",
+        `Songstudio Web ${VERSION}\nMehrspur-Editor im Browser. Deine Audiodateien und Aufnahmen bleiben auf deinem Gerät, nichts wird hochgeladen.\nProjekte (.songstudio) lassen sich mit der Desktop-App austauschen. Dort gibt es zusätzlich Auto-Tune, Effekte, Automix und MP3-Export.`);
     }
 
     fail(error, title = "Fehler") {
@@ -1213,10 +1282,10 @@
           this.zoomFit();
           this.info("Letzte Sitzung wiederhergestellt.");
         } else if (!this.tracks.length) {
-          this.info("Willkommen bei Spurwerk Web.");
+          this.info("Willkommen bei Songstudio Web.");
         }
         const keep = new Set();
-        for (const t of this.tracks) for (const c of t.clips) if (c.asset) keep.add(c.asset);
+        for (const t of this.tracks) for (const id of M.assetIds(t)) keep.add(id);
         await SW.store.prune(keep);
       } catch (error) {
         this.info("Die letzte Sitzung konnte nicht geladen werden.");
@@ -1226,5 +1295,5 @@
     }
   }
 
-  root.addEventListener("DOMContentLoaded", () => { root.spurwerk = new App(); });
+  root.addEventListener("DOMContentLoaded", () => { root.songstudio = new App(); });
 })(window);

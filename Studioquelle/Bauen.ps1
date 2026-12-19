@@ -4,15 +4,15 @@ $ErrorActionPreference = 'Stop'
 $Ziel = [IO.Path]::GetFullPath($Ziel)
 New-Item -ItemType Directory -Force -Path $Ziel | Out-Null
 $version = & $Python -c 'import runpy,sys; print(runpy.run_path(sys.argv[1])["VERSION"])' "$PSScriptRoot/version.py"
-if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') { throw 'Ungültige Spurwerk-Version.' }
+if ($LASTEXITCODE -ne 0 -or $version -notmatch '^\d+\.\d+\.\d+$') { throw 'Ungültige Songstudio-Version.' }
 $parts = $version.Replace('.', ',')
 @"
 VSVersionInfo(
   ffi=FixedFileInfo(filevers=($parts,0), prodvers=($parts,0), mask=63, flags=0, OS=0x40004, fileType=1, subtype=0, date=(0,0)),
   kids=[StringFileInfo([StringTable('040704B0', [
-    StringStruct('ProductName','Spurwerk'), StringStruct('FileDescription','Spurwerk'),
+    StringStruct('ProductName','Songstudio'), StringStruct('FileDescription','Songstudio'),
     StringStruct('FileVersion','$version'), StringStruct('ProductVersion','$version'),
-    StringStruct('OriginalFilename','Spurwerk.exe')])]), VarFileInfo([VarStruct('Translation',[1031,1200])])])
+    StringStruct('OriginalFilename','Songstudio.exe')])]), VarFileInfo([VarStruct('Translation',[1031,1200])])])
 "@ | Set-Content -LiteralPath "$Ziel/version.txt" -Encoding ASCII
 $ffmpeg = Join-Path $PSScriptRoot '../StudioLaufzeit/ffmpeg/ffmpeg.exe'
 $license = Join-Path $PSScriptRoot '../StudioLaufzeit/ffmpeg/LICENSE'
@@ -24,17 +24,17 @@ if ($FFmpegOrdner -or !(Test-Path -LiteralPath $ffmpeg)) {
 if (!(Test-Path -LiteralPath $ffmpeg) -or !(Test-Path -LiteralPath $license)) {
     throw 'Bitte den FFmpeg-Distributionsordner mit bin/ffmpeg.exe und LICENSE als -FFmpegOrdner angeben.'
 }
-& $Python -m PyInstaller --noconfirm --windowed --onefile --name Spurwerk `
+& $Python -m PyInstaller --noconfirm --windowed --onefile --name Songstudio `
     --icon "$PSScriptRoot/songstudio.ico" --version-file "$Ziel/version.txt" `
     --add-data "$ffmpeg;ffmpeg" --add-data "$license;ffmpeg" `
     --add-data "$PSScriptRoot/songstudio.ico;." --add-binary "$PSScriptRoot/x42/fat1.dll;x42" `
     --add-data "$PSScriptRoot/x42/COPYING;x42" --add-data "$PSScriptRoot/medien;medien" --distpath "$Ziel/dist" `
     --workpath "$Ziel/work" --specpath "$Ziel" "$PSScriptRoot/songstudio.py"
-if ($LASTEXITCODE -ne 0) { throw 'Spurwerk konnte nicht gebaut werden.' }
-Write-Output "Fertig: $Ziel/dist/Spurwerk.exe"
+if ($LASTEXITCODE -ne 0) { throw 'Songstudio konnte nicht gebaut werden.' }
+Write-Output "Fertig: $Ziel/dist/Songstudio.exe"
 if ($Installer) {
-    & $ISCC /Q "/DVersion=$version" "/DDist=$Ziel\dist" "/O$Ziel\dist" "$PSScriptRoot/Spurwerk.iss"
+    & $ISCC /Q "/DVersion=$version" "/DDist=$Ziel\dist" "/O$Ziel\dist" "$PSScriptRoot/Songstudio.iss"
     if ($LASTEXITCODE -ne 0) { throw 'Installer konnte nicht gebaut werden.' }
-    Write-Output "Fertig: $Ziel/dist/Spurwerk-Setup.exe"
+    Write-Output "Fertig: $Ziel/dist/Songstudio-Setup.exe"
 }
 

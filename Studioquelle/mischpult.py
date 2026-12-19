@@ -123,6 +123,7 @@ class Track:
     instrument: str = ""
     bpm: int = 120
     timbre: tuple = instrumente.DEFAULT_TIMBRE
+    sample: instrumente.Sample | None = None
 
     def preview(self):
         if self.role == "Gesang" and self.auto_mix and not self.dry:
@@ -135,9 +136,13 @@ class Track:
                 or any(type(v) is not int or not 0 <= v <= 100 for v in self.timbre)):
             raise ValueError("Ungültige Klangeinstellungen für die Notenspur.")
         object.__setattr__(self,"timbre",tuple(self.timbre))
-        if self.instrument and (self.instrument not in instrumente.SOUNDS or self.role != "Keyboard"
+        if self.instrument and (self.instrument not in instrumente.INSTRUMENTS or self.role != "Keyboard"
                                 or type(self.bpm) is not int or not 30 <= self.bpm <= 300):
             raise ValueError("Ungültige Instrumentenspur oder ungültiges Tempo.")
+        if self.sample is not None and not isinstance(self.sample, instrumente.Sample):
+            raise ValueError("Ungültiger eigener Klang.")
+        if self.instrument == instrumente.CUSTOM and self.sample is None:
+            raise ValueError("Für einen eigenen Klang bitte zuerst eine Audiodatei laden.")
         if self.channels not in (0,1,2):
             raise ValueError("Eine Audiospur benötigt einen oder zwei Kanäle.")
         channels = max(self.channels,self.asset.samples.shape[1])
@@ -151,8 +156,13 @@ class Track:
                    tune=False,clarity=False,balance=True)
 
     @classmethod
-    def instrument_track(cls, name, sound, bpm=120):
-        return replace(cls.empty(name,1), role="Keyboard", instrument=sound, bpm=bpm, balance=False)
+    def instrument_track(cls, name, sound, bpm=120, sample=None):
+        return replace(cls.empty(name,1), role="Keyboard", instrument=sound, bpm=bpm, balance=False, sample=sample)
+
+    @property
+    def voice(self):
+        """What renders the notes: a sound name or the imported Sample."""
+        return self.sample if self.instrument == instrumente.CUSTOM else self.instrument
 
     @property
     def notes(self):
@@ -162,10 +172,11 @@ class Track:
     def bar(self):
         return round(RATE*240/self.bpm)
 
-    def with_notes(self, notes, sound=None, timbre=None, blocks=None):
+    def with_notes(self, notes, sound=None, timbre=None, blocks=None, sample=None):
         """Edited notes stay in their clips. Notes outside every clip get new ones."""
         lane = replace(self, instrument=sound or self.instrument,
-                       timbre=self.timbre if timbre is None else timbre)
+                       timbre=self.timbre if timbre is None else timbre,
+                       sample=self.sample if sample is None else sample)
         if blocks is None:
             blocks = [(c.offset, c.end) for c in self.clips]
         return lane._note_clips(instrumente.note_blocks(notes, blocks, lane.bar))
@@ -179,7 +190,7 @@ class Track:
 
     def _note_clips(self, blocks):
         return self._replace_clips(tuple(
-            Clip(note_clip_asset(self.instrument, tuple(n.shift(-lo) for n in notes), self.timbre), 0, hi-lo, lo)
+            Clip(note_clip_asset(self.voice, tuple(n.shift(-lo) for n in notes), self.timbre), 0, hi-lo, lo)
             for lo, hi, notes in blocks))
 
     @property
@@ -243,6 +254,17 @@ def read_audio(file):
     if samples.shape[1] > 2:
         raise ValueError("Bitte eine Mono- oder Stereodatei wählen.")
     return Asset(resample(samples, sr, RATE))
+
+
+def read_sample(path):
+    """A short sound for a note track, trimmed and with its root note found."""
+    try:
+        seconds = sf.info(path).duration
+    except (RuntimeError, sf.LibsndfileError):
+        seconds = 0
+    if seconds > 3*instrumente.SAMPLE_SECONDS:
+        raise ValueError(f"Bitte einen kurzen Klang bis {instrumente.SAMPLE_SECONDS} Sekunden wählen.")
+    return instrumente.Sample.imported(read_audio(path).samples, Path(path).stem)
 
 
 def from_file(path, role):
@@ -414,7 +436,7 @@ def atomic_file(path, write):
     path = Path(path)
     # Keep incomplete media out of the directory watched by music players.
     # A private directory on the same volume also allows an atomic rename.
-    folder = Path(tempfile.mkdtemp(prefix=".spurwerk-", dir=path.parent))
+    folder = Path(tempfile.mkdtemp(prefix=".songstudio-", dir=path.parent))
     temp = folder / ("ausgabe" + path.suffix)
     try:
         write(str(temp))
@@ -439,9 +461,10 @@ def save_project(path, tracks):
         with ZipFile(temp, "w", allowZip64=True) as archive:
             entries = []
             assets = {}
+            sounds = {}
             for t in tracks:
                 entry = {k: v for k, v in vars(t).items()
-                         if k not in ("asset", "start", "stop", "offset", "extra_clips","clip_name")}
+                         if k not in ("asset", "start", "stop", "offset", "extra_clips","clip_name","sample")}
                 entry["clips"] = []
                 if t.instrument:
                     notes = t.notes
@@ -450,6 +473,11 @@ def save_project(path, tracks):
                     blocks = [[c.offset,c.end] for c in t.clips]
                     if blocks != [[lo,hi] for lo,hi,_ in instrumente.note_blocks(notes,(),t.bar)]:
                         entry["blocks"] = blocks
+                    if t.instrument == instrumente.CUSTOM:
+                        # Imported sounds need 0.6.0 or newer.
+                        member = sounds.setdefault(t.sample, f"klaenge/{len(sounds)}.wav")
+                        entry["sample"] = dict(file=member, root=t.sample.root, cents=t.sample.cents,
+                                               name=t.sample.name)
                     entries.append(entry)
                     continue
                 entry.pop("instrument")
@@ -459,13 +487,15 @@ def save_project(path, tracks):
                     member = assets.setdefault(clip.asset, f"spuren/{len(assets)}.wav")
                     entry["clips"].append(dict(file=member, start=clip.start, stop=clip.stop, offset=clip.offset, name=clip.name))
                 entries.append(entry)
-            for asset, member in assets.items():
+            stored = [(a.samples, m) for a, m in assets.items()] + [(s.samples, m) for s, m in sounds.items()]
+            for samples, member in stored:
                 with tempfile.TemporaryFile() as raw:
-                    sf.write(raw, asset.samples, RATE, format="WAV", subtype="FLOAT")
+                    sf.write(raw, samples, RATE, format="WAV", subtype="FLOAT")
                     raw.seek(0)
                     with archive.open(member, "w", force_zip64=True) as dest:
                         shutil.copyfileobj(raw, dest, length=1024*1024)
-            version = 8 if any("blocks" in e for e in entries) else 7 if any(t.instrument for t in tracks) else 5
+            version = (9 if sounds else 8 if any("blocks" in e for e in entries)
+                       else 7 if any(t.instrument for t in tracks) else 5)
             archive.writestr("projekt.json", json.dumps({"version": version, "tracks": entries}, ensure_ascii=False))
     atomic_file(path, write)
 
@@ -474,7 +504,7 @@ def load_project(path):
     tracks = []
     with ZipFile(path) as archive:
         manifest = json.loads(archive.read("projekt.json"))
-        if manifest.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8):
+        if manifest.get("version") not in (1, 2, 3, 4, 5, 6, 7, 8, 9):
             raise ValueError("Diese Projektversion wird nicht unterstützt.")
         assets = {}
         empty = Asset(np.zeros((1,1), dtype="float32"))
@@ -489,6 +519,16 @@ def load_project(path):
                               stop=data.pop("stop"), offset=data.pop("offset",0))]
             score = data.pop("notes", None)
             blocks = data.pop("blocks", None)
+            sound = data.pop("sample", None)
+            if sound is not None:
+                if (not isinstance(sound, dict) or not isinstance(sound.get("file"), str)
+                        or type(sound.get("root")) is not int or type(sound.get("cents", 0)) is not int):
+                    raise ValueError("Ungültiger eigener Klang im Projekt.")
+                if sound["file"] not in assets:
+                    with archive.open(sound["file"]) as member:
+                        assets[sound["file"]] = read_audio(member)
+                data["sample"] = instrumente.Sample(assets[sound["file"]].samples, sound["root"],
+                                                    sound.get("cents", 0), str(sound.get("name", "")))
             clips = []
             for part in parts:
                 name = part["file"]

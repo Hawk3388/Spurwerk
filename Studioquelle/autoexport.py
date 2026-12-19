@@ -36,7 +36,7 @@ def export_master(path, master, progress):
     if Path(path).suffix.lower() == ".wav":
         export(path, master)
     elif Path(path).suffix.lower() == ".mp3":
-        with tempfile.TemporaryDirectory(prefix="spurwerk-master-") as folder:
+        with tempfile.TemporaryDirectory(prefix="songstudio-master-") as folder:
             wav = str(Path(folder) / "master.wav")
             sf.write(wav, master, RATE, subtype="PCM_24")
             progress(60, "MP3 kodieren")
@@ -49,7 +49,7 @@ def export_master(path, master, progress):
 
 
 def audition(tracks, mixer, cached, progress):
-    with tempfile.TemporaryDirectory(prefix="spurwerk-preview-") as folder:
+    with tempfile.TemporaryDirectory(prefix="songstudio-preview-") as folder:
         wav = Path(folder) / "preview.wav"
         mode = export_mix(wav, tracks, mixer, cached, progress=progress)
         if mode == "Referenz-Automix":
