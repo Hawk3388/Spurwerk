@@ -345,7 +345,7 @@
         box.appendChild(U.el("p", "facts", `${t.channels === 2 ? "Stereo" : "Mono"}  ·  ${clips} ${clips === 1 ? "Clip" : "Clips"}${clips ? "  ·  " + B.clock(length) : ""}`));
         const note = U.el("div", "note-box");
         note.innerHTML = t.role === "Gesang" ?
-          "Auto-Tune, Hall, Chor und der Automix gibt es in der <a href=\"https://github.com/Hawk3388/Songstudio/releases/latest\" target=\"_blank\" rel=\"noopener\">Desktop-App</a>. Speichere dein Projekt als .songstudio und öffne es dort." :
+          "Auto-Tune, Hall, Chor und der Automix gibt es in der <a href=\"https://github.com/Hawk3388/songstudio/releases/latest\" target=\"_blank\" rel=\"noopener\">Desktop-App</a>. Speichere dein Projekt als .songstudio und öffne es dort." :
           t.role === "Melodievorlage" ? "Die Melodievorlage hörst du beim Abspielen mit. Sie kommt nie in den Export." :
           "Ziehe oben am Clipnamen, um einen Clip zu verschieben. Mit Strg+I teilst du ihn am Abspielkopf.";
         box.appendChild(note);
@@ -1213,7 +1213,7 @@
       win.body.appendChild(clear);
       win.body.appendChild(U.el("h3", null, "Über"));
       const about = U.el("p", "hint");
-      about.innerHTML = `Songstudio Web ${VERSION}. Auto-Tune, Effekte, Automix und MP3-Export gibt es in der <a href="https://github.com/Hawk3388/Songstudio/releases/latest" target="_blank" rel="noopener">Desktop-App für Windows</a>.`;
+      about.innerHTML = `Songstudio Web ${VERSION}. Auto-Tune, Effekte, Automix und MP3-Export gibt es in der <a href="https://github.com/Hawk3388/songstudio/releases/latest" target="_blank" rel="noopener">Desktop-App für Windows</a>.`;
       win.body.appendChild(about);
       win.buttons([
         U.button("Abbrechen", () => win.cancel()),

@@ -16,7 +16,7 @@ from urllib.request import build_opener, HTTPRedirectHandler, Request
 from version import VERSION
 
 
-REPOSITORY = "Hawk3388/Songstudio"
+REPOSITORY = "Hawk3388/songstudio"
 LATEST = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
 INSTALLER = "Songstudio-Setup.exe"
 APP_DATA = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Songstudio"

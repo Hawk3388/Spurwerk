@@ -4,7 +4,7 @@ Songstudio ist ein Mehrspur-Editor für Windows. Du kannst Mikrofon oder Keyboar
 
 ## Download
 
-Lade **Songstudio-Setup.exe** für Windows x64 herunter. Der Installer richtet Songstudio für dein Windows-Konto ein und legt auf Wunsch eine Desktop-Verknüpfung an. Als portable Ausgabe steht **Songstudio.exe** bereit. Beide enthalten Python, FFmpeg und die Audio-Laufzeit. [Windows-Installer](https://github.com/Hawk3388/Songstudio/releases/latest/download/Songstudio-Setup.exe) · [Alle Downloads](https://github.com/Hawk3388/Songstudio/releases/latest)
+Lade **Songstudio-Setup.exe** für Windows x64 herunter. Der Installer richtet Songstudio für dein Windows-Konto ein und legt auf Wunsch eine Desktop-Verknüpfung an. Als portable Ausgabe steht **Songstudio.exe** bereit. Beide enthalten Python, FFmpeg und die Audio-Laufzeit. [Windows-Installer](https://github.com/Hawk3388/songstudio/releases/latest/download/Songstudio-Setup.exe) · [Alle Downloads](https://github.com/Hawk3388/songstudio/releases/latest)
 
 Öffne **Datei → Einstellungen** oder mit **Strg+,**. Über **Nach Updates suchen** prüfst du die aktuelle stabile GitHub-Version. **Update installieren** lädt das Setup, vergleicht Größe und SHA-256-Prüfsumme und startet Songstudio nach der Installation neu. Bei offenen Änderungen kannst du vorher speichern oder abbrechen. Auch aus der portablen Ausgabe startet das Update eine Installation für dein Windows-Konto.
 

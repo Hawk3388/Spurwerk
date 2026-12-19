@@ -29,7 +29,7 @@ class UpdateTests(unittest.TestCase):
             self.network.return_value = io.BytesIO(json.dumps(release).encode())
             self.assertEqual(updates.check_update(current), expected)
         self.assertEqual(self.update.url,
-                         "https://github.com/Hawk3388/Songstudio/releases/download/v0.10.0/Songstudio-Setup.exe")
+                         "https://github.com/Hawk3388/songstudio/releases/download/v0.10.0/Songstudio-Setup.exe")
         asset.pop("digest")
         self.network.return_value = io.BytesIO(json.dumps(release).encode())
         with self.assertRaises(ValueError):
