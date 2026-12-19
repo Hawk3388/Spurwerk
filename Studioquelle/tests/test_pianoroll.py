@@ -398,6 +398,19 @@ class RollTests(unittest.TestCase):
         self.key("<Control-Key-1>")
         self.assertGreater(roll.beat_px,width)
 
+    def test_new_note_after_deleting_a_long_one_is_one_grid_step(self):
+        roll = self.roll
+        y = roll.y(36)+10
+        self.gesture(KEY+5,y,4*roll.beat_px)
+        self.assertGreater(roll.notes[0].end,RATE)
+        self.canvas.event_generate("<Button-3>",x=KEY+20,y=y)
+        self.canvas.event_generate("<ButtonRelease-3>",x=KEY+20,y=y)
+        self.root.update()
+        self.assertEqual(roll.notes,())
+        self.gesture(KEY+6*roll.beat_px+3,roll.y(40)+10)
+        self.assertEqual(len(roll.notes),1)
+        self.assertEqual(roll.notes[0].end-roll.notes[0].start,RATE//4)
+
     def test_empty_instrument_switch_centres_bass_register(self):
         roll = self.roll
         roll.set_sound("E-Piano")

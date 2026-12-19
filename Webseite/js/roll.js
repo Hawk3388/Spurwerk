@@ -23,7 +23,6 @@
       this.ppb = 80;
       this.division = 4;
       this.velocity = 96;
-      this.length = 0;
       this.selection = new Set();
       this.mouse = null;
       this.pasteAtHead = false;
@@ -364,8 +363,8 @@
         return;
       }
       const start = this.floor(this.frame(x));
-      const length = this.length || Math.round(this.step());
-      const created = [start, start + Math.max(1, length), pitch, this.velocity];
+      // A new note is one grid step long, as in the desktop app. Dragging makes it longer.
+      const created = [start, start + Math.max(1, Math.round(this.step())), pitch, this.velocity];
       this.selection = new Set([created]);
       this.drag = { kind: "create", note: created, before: t.notes, x, start };
       this.app.tracks = this.app.tracks.map((tr, i) => (i === this.row ? Object.assign({}, tr, { notes: tr.notes.concat([created]) }) : tr));
@@ -466,7 +465,6 @@
       if (!d) return;
       const t = this.track();
       if (d.kind === "create") {
-        this.length = d.note[1] - d.note[0];
         const notes = t.notes;
         this.app.tracks = this.app.tracks.map((tr, i) => (i === this.row ? Object.assign({}, tr, { notes: d.before }) : tr));
         this.commit(notes, [d.note], `${M.noteName(d.note[2])} gesetzt · Rechtsklick löscht die Note.`);
@@ -475,7 +473,6 @@
         this.selection = new Set([d.note]);
       } else if ((d.kind === "move" || d.kind === "resize" || d.kind === "start") && d.moved) {
         const notes = t.notes, selection = Array.from(this.selection);
-        if (d.kind !== "move" && selection.length) this.length = selection[0][1] - selection[0][0];
         this.app.tracks = this.app.tracks.map((tr, i) => (i === this.row ? Object.assign({}, tr, { notes: d.before }) : tr));
         this.commit(notes, selection, d.kind === "move" ? "Verschoben." : "Länge geändert.");
       } else if (d.kind === "ruler") {
